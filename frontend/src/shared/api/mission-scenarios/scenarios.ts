@@ -103,7 +103,7 @@ export const PRESETS: readonly ReplayPreset[] = [
     at: 154,
     ctx: { instruction: 'Sweep zones 1 and 3 first, keep R2 on the east wall', usedDefault: false, denied: [DEFAULT_INSTRUCTION] },
   },
-  { n: 6, label: 'Sweep, R3 searching', star: false, at: 175 },
+  { n: 6, label: 'Sweep, the dogs searching', star: false, at: 175 },
   { n: 7, label: 'Sweep, BOX FOUND, refined once', star: true, at: 246 },
   { n: 8, label: 'Sweep, no video, retrying 2/3', star: false, at: 190, noVideo: 2, notices: ['no-video'] },
   { n: 9, label: 'Cordon', star: false, at: 270 },
@@ -211,7 +211,7 @@ function historyOf(scene: Scene): { events: TimedEvent[]; lines: TimedLine[] } {
     { s: at(T.inSlots), tag: 'FLEET', text: 'R1, R2, R3 in their slots' },
     { s: c.approved, tag: 'OPERATOR', text: `Plan ${planId(n)} approved` },
     { s: c.approved, tag: 'FLEET', text: 'Sweep: 741, 665, 738 starting (3 WP each)' },
-    { s: c.approved, tag: 'DETECT', text: "Watching R3's camera for the box" },
+    { s: c.approved, tag: 'DETECT', text: 'Searching zones 1–3 for the box' },
     ...sweepEvents().map((e) => ({ ...e, s: at(e.s) })),
   )
   lines.push(
@@ -236,8 +236,8 @@ function historyOf(scene: Scene): { events: TimedEvent[]; lines: TimedLine[] } {
     { s: at(T.found), tag: 'DETECT', text: DETECT_FOUND_TEXT },
     { s: at(T.refined), tag: 'DETECT', text: DETECT_REFINED_TEXT },
     { s: at(T.swept), tag: 'FLEET', text: 'Sweep done: every route finished' },
-    { s: at(T.swept), tag: 'FLEET', text: 'Cordon: R1 and R2 to zone 3; R3 watches the item' },
-    { s: at(270), tag: 'R3', text: 'Watching the item from x 6.14 y −0.17' },
+    { s: at(T.swept), tag: 'FLEET', text: 'Cordon: R1 and R2 to zone 3; R3 stays locked on the item' },
+    { s: at(270), tag: 'R3', text: 'Locked on the item from x 6.14 y −0.17' },
     { s: at(285), tag: 'R1', text: 'At its cordon point' },
     { s: at(T.cordoned), tag: 'R2', text: 'At its cordon point' },
     { s: at(T.cordoned), tag: 'FLEET', text: 'Zone 3 cordoned off' },
@@ -249,7 +249,7 @@ function historyOf(scene: Scene): { events: TimedEvent[]; lines: TimedLine[] } {
   lines.push(
     { s: at(T.found), line: `[DETECT] Box found by robot 738 at x=${FOUND.x} y=${FOUND.y} (map), ${FOUND.distM} m away, confidence ${FOUND.confidence}, image ${FOUND.path}` },
     { s: at(T.refined), line: `[DETECT] Box found by robot 738 at x=${REFINED.x} y=${REFINED.y} (map), ${REFINED.distM} m away, confidence ${REFINED.confidence}, image ${REFINED.path}` },
-    { s: at(T.swept), line: "[DEMO] R3: suspicious item reported next to the box, watching it" },
+    { s: at(T.swept), line: '[DEMO] R3 found the suspicious item and is locked on to it' },
     { s: at(T.swept), line: '=== Cordon: R1 and R2 cordon off zone 3 ===' },
     { s: at(T.cordoned), line: '[DEMO] Zone 3 cordoned off' },
     { s: at(T.cordoned), line: '=== Aloha: drive to the box, dock and open the lid ===' },
@@ -471,6 +471,8 @@ export function snapshotOf(scene: Scene, serverTime: Ms, seq: number): MissionSn
                 ? 'verdict'
                 : null,
       blockers: started ? [] : notices.filter((x) => x.tone === 'fault'),
+      // the replay has no Continue mission: Start replays it from the beginning
+      continueFrom: null,
     },
     phases,
     instruction,

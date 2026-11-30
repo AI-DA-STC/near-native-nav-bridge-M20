@@ -4,6 +4,7 @@ import type { RawData, WebSocket } from 'ws'
 import type {
   AlohaFacts,
   CommandResult,
+  ContinueFrom,
   MissionCommand,
   MapReadFacts,
   MissionSnapshot,
@@ -18,7 +19,7 @@ import type {
 import type { FlowFacts, PlanRoutes, PoseFact, Presence, RelayState, RobotKind } from '../src/shared/api/setup-protocol.ts'
 import { FLEET, rolesOf, type RobotKey } from '../src/shared/config/fleet.ts'
 import { EXIT_MARK, MissionRun, type EStopTarget } from './mission-run.ts'
-import { readMission, type MissionRead } from './mission-output.ts'
+import { continueFromOf, readMission, type MissionRead } from './mission-output.ts'
 import { CameraFeeds, type CameraRoles } from './camera-feeds.ts'
 import { alohaSiteOf, readBox, siteMapOf, type GridImage } from './mission-site.ts'
 import { readGrid, watchAmclPose, watchOdom } from './ros-checks.ts'
@@ -175,16 +176,11 @@ export class MissionHub {
   async command(command: MissionCommand): Promise<void> {
     const snap = this.snapshot()
     switch (command.type) {
-      case 'start': {
-        if (this.run.live) throw new Error('The mission is running')
-        if (snap.run.blockers.length) throw new Error(`${snap.run.blockers[0].text}: ${snap.run.blockers[0].fix ?? ''}`.replace(/: $/, ''))
-        const plan = this.plan()
-        if (!plan) throw new Error('No plan in use: pick one on Routes')
-        const r3 = [...this.roles()].find(([, key]) => key === 'r3')?.[0] ?? null
-        this.run.reset()
-        await this.run.start(this.folderForShell(plan), r3)
-        return
-      }
+      case 'start':
+        return this.launch(snap, null)
+      case 'continue':
+        if (!this.run.live && !snap.run.continueFrom) throw new Error('Nothing to continue: start the mission')
+        return this.launch(snap, snap.run.continueFrom)
       case 'instruction':
         if (snap.run.awaiting !== 'instruction') throw new Error('The mission does not wait for an instruction now')
         return this.run.answer(String(command.text ?? '').trim())
@@ -203,6 +199,17 @@ export class MissionHub {
       default:
         throw new Error('Unknown command')
     }
+  }
+
+  /** run_demo.sh on the plan in use, from the start or from the phase to continue from; every check must pass first */
+  private async launch(snap: MissionSnapshot, from: ContinueFrom | null): Promise<void> {
+    if (this.run.live) throw new Error('The mission is running')
+    if (snap.run.blockers.length) throw new Error(`${snap.run.blockers[0].text}: ${snap.run.blockers[0].fix ?? ''}`.replace(/: $/, ''))
+    const plan = this.plan()
+    if (!plan) throw new Error('No plan in use: pick one on Routes')
+    const r3 = [...this.roles()].find(([, key]) => key === 'r3')?.[0] ?? null
+    if (!from) this.run.reset()
+    await this.run.start(this.folderForShell(plan), r3, from)
   }
 
   private estopTargets(): EStopTarget[] {
@@ -526,6 +533,8 @@ export class MissionHub {
         stopRequestedAt: run.stopRequestedAt,
         awaiting: status === 'running' ? (read?.awaiting ?? null) : null,
         blockers: run.live ? [] : blockers,
+        // Not after E-STOP: the robots were told to stop at once, and Start mission is the deliberate way back
+        continueFrom: ended && read && (outcome === 'stopped' || outcome === 'failed') ? continueFromOf(read.phases) : null,
       },
       phases,
       instruction: read?.instruction ?? null,

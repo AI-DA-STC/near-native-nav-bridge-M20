@@ -5,7 +5,7 @@ import { alohaSceneOf, mapSceneOf } from './map-layers'
 import { isOperatorsTurn, operatorTurnOf, planViewOf } from './operator-turn'
 import { phaseTrackOf } from './phase-track'
 import { robotStateOf } from './robot-state'
-import { suspiciousItemOf } from './suspicious-item'
+import { anomalyAlarmOf, suspiciousItemOf } from './suspicious-item'
 import { taskLanesOf } from './task-lanes'
 
 /* The page's model against the replay's snapshots of the brief's 16 states */
@@ -77,9 +77,18 @@ describe('task lanes', () => {
     const snap = at(7)
     expect(cell(snap, 'aloha', 'sweep').state).toBe('idle')
     expect(cell(snap, 'aloha', 'cordon').state).toBe('wait')
-    expect(cell(snap, 'r1', 'sweep')).toMatchObject({ state: 'active', text: 'Sweep zone 1' })
+    expect(cell(snap, 'r1', 'sweep')).toMatchObject({ state: 'active', text: 'Search zone 1' })
     expect(cell(snap, 'r1', 'sweep').progress).toBeGreaterThan(0.5)
     expect(cell(snap, 'r1', 'patrol').state).toBe('done')
+  })
+  it('6: before the item is found every dog has the same task; 7: then R3, which found it, is locked on', () => {
+    for (const robot of ['r1', 'r2', 'r3']) {
+      expect(cell(at(6), robot, 'cordon').text).toBe('Secure item')
+      expect(cell(at(6), robot, 'sweep').text).toMatch(/^Search zone \d$/)
+    }
+    const snap = at(7)
+    expect([cell(snap, 'r3', 'sweep').text, cell(snap, 'r3', 'cordon').text, cell(snap, 'r3', 'inspect').text]).toEqual(['Search zone 3 · found it', 'Locked on item', 'Locked on item'])
+    expect([cell(snap, 'r1', 'cordon').text, cell(snap, 'r1', 'inspect').text]).toEqual(['Cordon zone 3', 'Hold cordon'])
   })
   it('1: R2’s bring-up failed; 15: the ALOHA’s inspection failed, not the dogs’', () => {
     expect(cell(at(1), 'r2', 'ready').state).toBe('failed')
@@ -103,7 +112,7 @@ describe('robot state words', () => {
     expect(robotStateOf('r2', at(1))).toMatchObject({ word: 'NOT CONNECTED', task: 'Is its nav bridge running?' })
     expect(robotStateOf('aloha', at(10)).word).toBe('DOCKING 2/3')
     expect(robotStateOf('aloha', at(11))).toMatchObject({ word: 'ARMS 3/5 · PHOTOS', task: 'Holding while the wrist cameras photograph the box' })
-    expect(robotStateOf('r3', at(9)).word).toBe('WATCHING ITEM')
+    expect(robotStateOf('r3', at(9)).word).toBe('LOCKED ON ITEM')
   })
   it('16: a robot that never confirmed the E-STOP is not shown as stopped', () => {
     const snap = at(16)
@@ -193,12 +202,11 @@ describe('the Operator panel', () => {
     expect(turn).toMatchObject({ kind: 'start', hot: false })
     if (turn.kind === 'start') expect(turn.steps.map((s) => s.status)).toEqual(['failed', 'failed', 'done'])
   })
-  it('7: the running plan marks each robot’s steps', () => {
+  it('7: the running plan marks each robot’s steps, the same for every dog', () => {
     const snap = at(7)
     const plan = planViewOf(snap.plans[snap.plans.length - 1], snap)
-    const r3 = plan.steps.find((s) => s.robot === 'r3')!.items.map((i) => i.status)
-    expect(r3).toEqual(['active', 'done', 'pending', 'pending', 'pending'])
-    expect(operatorTurnOf(snap)).toMatchObject({ eyebrow: 'Next decision · Verdict', question: 'Sweep running: R3 has found the box.' })
+    for (const robot of ['r1', 'r2', 'r3']) expect(plan.steps.find((s) => s.robot === robot)!.items.map((i) => i.status)).toEqual(['active', 'pending', 'pending', 'pending'])
+    expect(operatorTurnOf(snap)).toMatchObject({ eyebrow: 'Next decision · Verdict', question: 'Sweep running: R3 has found the suspicious item and is locked on to it.' })
   })
   it('4: the plan can be approved with a dog short of its slot, and says which', () => {
     const snap = at(4)
@@ -251,14 +259,38 @@ describe('cameras', () => {
     const robots = { ...snap.robots, aloha: { ...snap.robots.aloha, inMission: false } }
     expect(cameraTilesOf({ ...snap, robots })).toEqual([])
   })
-  it('Suspicious item, before the box is found, waits for R3', () => {
-    expect(suspiciousItemOf(at(4), false).status).toMatchObject({ tone: 'neutral', text: 'Waiting for R3' })
+  it('Suspicious item, before the box is found, names no robot: every dog searches', () => {
+    expect(suspiciousItemOf(at(4), false).status).toMatchObject({ tone: 'neutral', text: 'Not found yet' })
+    expect(suspiciousItemOf(at(6), false).status).toMatchObject({ tone: 'live', text: 'R1–R3 searching' })
   })
   it('Suspicious item: the box R3 reached, with no confidence and its photo, or none', () => {
     const snap = at(7)
     const reached = { ...snap, detection: { ...snap.detection!, confidence: 1, refinements: 0, refinedAt: null } }
-    expect(suspiciousItemOf(reached, false)).toMatchObject({ stage: 'finding', status: { text: 'Object identified' }, finding: { atKnownPlace: true } })
+    expect(suspiciousItemOf(reached, false)).toMatchObject({ stage: 'finding', status: { text: 'R3 found it · locked on' }, finding: { by: 'r3', atKnownPlace: true } })
     const noPhoto = { ...reached, detection: { ...reached.detection, snapshot: { url: '', box: null, path: null } } }
     expect(suspiciousItemOf(noPhoto, false).images.finding).toBeNull()
+  })
+})
+
+describe('the anomaly alarm', () => {
+  it('12: the photos show items and the verdict is awaited: the outline blinks', () => {
+    expect(anomalyAlarmOf(at(11))).toBe(false)
+    expect(anomalyAlarmOf(at(12))).toBe(true)
+  })
+  it('stops once the verdict is given, either way, and when nothing was found', () => {
+    expect(anomalyAlarmOf(at(13))).toBe(false)
+    expect(anomalyAlarmOf(at(14))).toBe(false)
+    const snap = at(12)
+    expect(anomalyAlarmOf({ ...snap, verdict: { value: 'anomaly', at: snap.serverTime } })).toBe(false)
+    expect(anomalyAlarmOf({ ...snap, contents: { ...snap.contents, objects: [] } })).toBe(false)
+  })
+})
+
+describe('Continue mission', () => {
+  it('the outcome says where it picks the mission up, and only when there is something to continue', () => {
+    const snap = at(15)
+    expect(operatorTurnOf(snap)).toMatchObject({ kind: 'outcome', resume: null })
+    const turn = operatorTurnOf({ ...snap, run: { ...snap.run, continueFrom: 'inspect' } })
+    expect(turn).toMatchObject({ kind: 'outcome', resume: { phase: '6 · ALOHA inspection', detail: expect.stringMatching(/photographs the contents again\. What came before it is kept\.$/) } })
   })
 })

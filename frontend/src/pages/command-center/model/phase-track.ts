@@ -126,7 +126,7 @@ function subOf(id: PhaseId, snap: MissionSnapshot): TrackPhase['sub'] {
         return route.state === 'finished' || route.target === null ? 'done' : `WP ${route.target}/${route.total}`
       })
     case 'cordon':
-      return perDog((k) => (k === 'r3' ? 'watching' : robots[k].route?.state === 'finished' ? 'in place' : 'to cordon'))
+      return perDog((k) => (k === 'r3' ? 'locked on' : robots[k].route?.state === 'finished' ? 'in place' : 'to cordon'))
     case 'inspect':
       return [{ robot: 'aloha', text: robotStateOf('aloha', snap).word }]
     case 'verdict':

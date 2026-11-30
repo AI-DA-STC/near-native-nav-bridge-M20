@@ -42,7 +42,8 @@ The Command center opens once Setup and Routes are confirmed; `MISSION_UNLOCKED=
 - **The verdict's photo sits beside its object list in the Operator panel,** so ANOMALY and CLEAR stay in view.
 - **During plan approval the Operator panel shows the plan card alone,** with Approve and Deny.
 - **A robot card shows distance and speed only while the robot drives to a goal,** so the fleet fits without scrolling.
-- **Deny has no confirm step (brief §3).** Approve plan, the verdict, Stop mission and Force stop each have one. E-STOP never does.
+- **Deny has no confirm step (brief §3).** Approve plan, the verdict, Stop mission and Force stop each have one. E-STOP never does. Continue mission has none either, like Start mission.
+- **An anomaly blinks the screen's outline red** (`--fault`), from the moment the ALOHA's photos show items in the box until the verdict. The design system keeps red for faults; here it calls for an intervention (`src/pages/command-center/ui/CommandCenterPage.css`).
 
 **Feature-Sliced Design v2.1.** The layers are `app → pages → shared`, and each imports only downward, through public APIs. The only path aliases are `@/app`, `@/pages` and `@/shared`. Steiger checks the rules on `npm run lint`. The `feature-sliced-design` skill is in `.claude/skills/`, recorded in `skills-lock.json` for `npx skills update`.
 
@@ -53,7 +54,8 @@ src/
     mission-source.ts          connects the mission source once (replay now; the live source goes here)
     setup-source.ts            connects the setup server's socket once
     layout/                    header (state chip, clock, pills, attention chips), E-STOP banner, toasts;
-                               mission-controls.ts: Start, Stop mission, Force stop, E-STOP (only the app sends them);
+                               mission-controls.ts: Start, Continue mission, Stop mission, Force stop, E-STOP (only
+                               the app sends them);
                                SetupHeader and setup-toasts.ts: the header and toasts of Setup, Routes and Terminals
                                (no E-STOP); flow.ts and nav-tabs.ts: Setup, then Routes, then the Command center;
                                FlowRoutes.tsx: the landing page's Launch and the Command center's lock
@@ -87,7 +89,7 @@ There is no `entities/` or `features/` layer yet, as the brief's section 9 expla
 
 `src/shared/api/mission-stream.ts` is the contract.
 - **`MissionSnapshot`**: transport facts with server timestamps (run, phases, plans, robots, camera, detection, contents, verdict, warnings, E-STOP, timeline, raw output).
-- **`MissionCommand`**: `start`, `stop`, `force-stop`, `estop`, `instruction`, `decide-plan`, `verdict`.
+- **`MissionCommand`**: `start`, `continue`, `stop`, `force-stop`, `estop`, `instruction`, `decide-plan`, `verdict`. `continue` runs the mission again from `run.continueFrom`, the phase it ended in, after a stop or a failure.
 - **`SiteMap`**: extent, occupancy grid, zones, and the routes recorded in `demo/waypoints/*.json`.
 - **`MissionSource`**: the interface a source implements.
 

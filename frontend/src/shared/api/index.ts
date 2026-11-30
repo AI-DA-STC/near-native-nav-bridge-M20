@@ -6,6 +6,7 @@ export type {
   CommandResult,
   ConnectionStatus,
   ContentsFacts,
+  ContinueFrom,
   DetectionFacts,
   EStopFacts,
   FrameBox,

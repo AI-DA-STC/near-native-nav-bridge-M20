@@ -224,7 +224,10 @@ every robot.
 ```bash
 demo/run_demo.sh            # DETECT=fixed: the box is reported once R3 stops next to it (below)
 DETECT=0 demo/run_demo.sh   # no box reported; every robot sweeps its whole route
+FROM=sweep demo/run_demo.sh # starts at that phase, skipping the ones before it
 ```
+`FROM` is `patrol` (the default), `formation` (then the plan and its approval), `sweep`, `cordon`, `inspect` (the
+Aloha), `verdict` or `return`; the Command center's Continue mission uses it.
 The Aloha's photos of the box's contents go to a Roboflow workflow, which needs `ROBOFLOW_API_KEY` (Box contents,
 below).
 - Step 6 : In the same terminal

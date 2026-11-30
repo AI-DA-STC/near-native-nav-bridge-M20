@@ -12,8 +12,9 @@ export interface SuspiciousItemPanelProps {
   onExpand: (image: ImageView) => void
 }
 
-/** What it waits for, then the box R3 found, then the ALOHA's photo of the contents; every image opens in the lightbox.
- * R3 finds the box by reaching it on its sweep (demo/find_box.py). */
+/** What it waits for, then the box a robot found and locked on to, then the ALOHA's photo of the contents; every image
+ * opens in the lightbox. Until it is found, every dog is searching: none is named (demo/find_box.py reports it once R3
+ * reaches it on its sweep). */
 export function SuspiciousItemPanel({ snap, contentsInOperator, onExpand }: SuspiciousItemPanelProps) {
   const item = suspiciousItemOf(snap, contentsInOperator)
   const expand = (image: ImageView | null) => (image ? () => onExpand(image) : undefined)
@@ -33,13 +34,14 @@ export function SuspiciousItemPanel({ snap, contentsInOperator, onExpand }: Susp
       ) : item.stage === 'finding' && item.finding ? (
         <FindingCard
           finding={item.finding}
+          by={item.finding.by}
           title={item.finding.atKnownPlace ? 'Anomalous object identified' : undefined}
           onExpand={expand(item.images.finding)}
         />
       ) : (
         <div className="cc-ccpage__itemwait">
-          <p>R3 sweeps toward the box. When it stops there, the box shows here and on the map.</p>
-          <p>Then the ALOHA drives to the box and photographs what is inside; that photo shows here too, for your verdict.</p>
+          <p>R1, R2 and R3 search zones 1–3 for it. When one of them finds it, it shows here and on the map.</p>
+          <p>Then the ALOHA drives to it and photographs what is inside; that photo shows here too, for your verdict.</p>
         </div>
       )}
     </Panel>

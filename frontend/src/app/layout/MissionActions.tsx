@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMissionSnapshot, type MissionSnapshot } from '@/shared/api'
 import { Button } from '@/shared/ui/Button'
 import { ConfirmModal } from '@/shared/ui/ConfirmModal'
-import { forceStopIn, sendMissionCommand, startBlockedBy } from './mission-controls'
+import { continueBlockedBy, forceStopIn, sendMissionCommand, startBlockedBy } from './mission-controls'
 
 export interface StartMissionProps {
   snap: MissionSnapshot
@@ -35,8 +35,36 @@ export function OperatorStartMission() {
   return snap ? <StartMission snap={snap} placement="operator" /> : null
 }
 
-/** The header's mission actions: Start mission; then Stop mission, which becomes Force stop if the mission hasn't ended
- * 8 s after it */
+/** Continue mission: run_demo.sh again from the phase the mission ended in, what came before it kept. Only once the
+ * mission ended short of its end, and like Start, only with every check passed */
+export function ContinueMission({ snap, placement }: StartMissionProps) {
+  if (!snap.run.continueFrom) return null
+  const blocked = continueBlockedBy(snap)
+  const operator = placement === 'operator'
+  return (
+    <Button
+      variant={operator ? 'primary' : 'secondary'}
+      size={operator ? 'lg' : 'md'}
+      block={operator}
+      icon="play"
+      disabled={blocked !== null}
+      reason={operator ? blocked : undefined}
+      title={operator ? undefined : (blocked ?? undefined)}
+      onClick={() => void sendMissionCommand({ type: 'continue' }, 'Mission continued')}
+    >
+      Continue mission
+    </Button>
+  )
+}
+
+/** Continue mission for the page's Operator panel, under the outcome */
+export function OperatorContinueMission() {
+  const snap = useMissionSnapshot()
+  return snap ? <ContinueMission snap={snap} placement="operator" /> : null
+}
+
+/** The header's mission actions: Start mission, with Continue mission once a mission ended short of its end; then Stop
+ * mission, which becomes Force stop if the mission hasn't ended 8 s after it */
 export function MissionActions({ snap }: { snap: MissionSnapshot }) {
   const [confirm, setConfirm] = useState<'stop' | 'force' | null>(null)
   const close = () => setConfirm(null)
@@ -45,7 +73,12 @@ export function MissionActions({ snap }: { snap: MissionSnapshot }) {
 
   let action
   if (status === 'idle' || status === 'ended') {
-    action = <StartMission snap={snap} placement="header" />
+    action = (
+      <>
+        <ContinueMission snap={snap} placement="header" />
+        <StartMission snap={snap} placement="header" />
+      </>
+    )
   } else if (status === 'running') {
     action = (
       <Button icon="stop" onClick={() => setConfirm('stop')}>

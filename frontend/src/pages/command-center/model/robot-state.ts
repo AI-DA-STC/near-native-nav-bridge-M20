@@ -27,14 +27,14 @@ function dogState(key: DogKey, snap: MissionSnapshot): RobotState {
     case 'formation':
       return driving ? { word: 'TO SLOT', tone: 'ok', task: `To slot ${n}` } : { word: 'IN SLOT', tone: 'ok', task: `In slot ${n}` }
     case 'sweep': {
-      const found = key === 'r3' && snap.detection ? ' · box found' : ''
+      const found = snap.detection?.by === key ? ' · found the item, locked on' : ''
       return driving
         ? { word: 'SWEEPING', tone: 'ok', task: `Sweep zone ${n} → WP ${route.target}/${route.total}${found}` }
         : { word: 'DONE', tone: 'ok', task: `Sweep zone ${n} done${found}` }
     }
     case 'cordon':
       return key === 'r3'
-        ? { word: 'WATCHING ITEM', tone: 'ok', task: driving ? 'To its watch point by the box' : 'Watching the item' }
+        ? { word: 'LOCKED ON ITEM', tone: 'ok', task: driving ? 'Locked on the item · to its watch point' : 'Locked on the item' }
         : { word: 'CORDON', tone: 'ok', task: driving ? 'Cordon zone 3 → its cordon point' : 'Holding the cordon of zone 3' }
     case 'return':
       return driving ? { word: 'RETURNING', tone: 'ok', task: `Return to slot ${n}` } : { word: 'IN SLOT', tone: 'ok', task: `Back in slot ${n}` }

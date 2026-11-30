@@ -4,7 +4,7 @@ import { LandingPage } from '@/pages/landing'
 import { useSetupConnection, useSetupSnapshot } from '@/shared/api'
 import { MissionGate } from './AppShell'
 import { flowOf, nextScreen } from './flow'
-import { OperatorStartMission } from './MissionActions'
+import { OperatorContinueMission, OperatorStartMission } from './MissionActions'
 
 /** The landing page: Launch goes on to the first step not confirmed */
 export function LandingRoute() {
@@ -24,7 +24,7 @@ export function MissionRoute() {
   if (!flow.missionOpen) return <Navigate to={nextScreen(flow)} replace />
   return (
     <MissionGate>
-      <CommandCenterPage startControl={<OperatorStartMission />} />
+      <CommandCenterPage startControl={<OperatorStartMission />} continueControl={<OperatorContinueMission />} />
     </MissionGate>
   )
 }

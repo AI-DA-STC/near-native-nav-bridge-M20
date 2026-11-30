@@ -7,7 +7,7 @@ import { cameraTilesOf } from '../model/camera-feeds'
 import { useMapView } from '../model/map-view'
 import { operatorTurnOf } from '../model/operator-turn'
 import { phaseTrackOf } from '../model/phase-track'
-import { findingImageOf, type ImageView } from '../model/suspicious-item'
+import { anomalyAlarmOf, findingImageOf, type ImageView } from '../model/suspicious-item'
 import { taskLanesOf } from '../model/task-lanes'
 import { useMinimized } from '../model/use-minimized'
 import { CameraStrip } from './cameras/CameraStrip'
@@ -22,13 +22,15 @@ import './CommandCenterPage.css'
 export interface CommandCenterPageProps {
   /** Start mission: the app owns the command and hands its button to the Operator panel before the start */
   startControl?: ReactNode
+  /** Continue mission: the app's button, under the outcome once the mission ended short of its end */
+  continueControl?: ReactNode
 }
 
 /** The one screen that runs the whole mission: the phases across the top, the robots' cameras under them over the map,
  * and the side column of Operator, Suspicious item and History. The phases and the cameras each minimize to one line,
  * as the operator chooses. When space is tight these survive in order: where the mission is and what comes next,
  * whether it is the operator's turn, where each robot is, what has been found, what is wrong, history. */
-export function CommandCenterPage({ startControl }: CommandCenterPageProps) {
+export function CommandCenterPage({ startControl, continueControl }: CommandCenterPageProps) {
   const snap = useMissionSnapshot()
   const site = useSiteMap(snap?.siteVersion)
   const alohaSite = useSiteMap(snap?.siteVersion, 'aloha')
@@ -77,11 +79,16 @@ export function CommandCenterPage({ startControl }: CommandCenterPageProps) {
           </div>
         </div>
         <div className="cc-ccpage__side">
-          <OperatorPanel snap={snap} turn={turn} startControl={startControl} onExpand={setLightbox} compact={compact} />
+          <OperatorPanel snap={snap} turn={turn} startControl={startControl} continueControl={continueControl} onExpand={setLightbox} compact={compact} />
           <SuspiciousItemPanel snap={snap} contentsInOperator={turn.kind === 'verdict'} onExpand={setLightbox} />
           <HistoryPanel snap={snap} compact={compact} />
         </div>
       </div>
+      {anomalyAlarmOf(snap) ? (
+        <div className="cc-ccpage__alarm" role="alert">
+          <span className="cc-ccpage__sr">Anomaly: the ALOHA’s photos show suspicious items in the box. Give the verdict.</span>
+        </div>
+      ) : null}
       <Lightbox
         open={lightbox !== null}
         src={lightbox?.src}

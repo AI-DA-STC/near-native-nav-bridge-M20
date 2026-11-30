@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readMission, type OutputLine, type ReadContext } from './mission-output.ts'
+import { continueFromOf, readMission, type OutputLine, type ReadContext } from './mission-output.ts'
 
 /* run_demo.sh's prompts end without a newline and the answer is not echoed: what comes next joins the prompt's line */
 
@@ -24,9 +24,9 @@ const UP_TO_PROMPT = [
   '[FLEET] Not sent: no odometry yet on /ODOM_relayed_741',
   '',
   'Plan SR2-01: search zones 1–3 (about 5 min)',
-  'R1: Sweep zone 1 → cordon zone 3 → return to slot 1 → patrol',
-  'R2: Sweep zone 2 → cordon zone 3 → return to slot 2 → patrol',
-  'R3: Sweep zone 3 → report suss item → watch suss item → return to slot 3 → patrol',
+  'R1: Search zone 1 for suss item → secure suss item → return to slot 1 → patrol',
+  'R2: Search zone 2 for suss item → secure suss item → return to slot 2 → patrol',
+  'R3: Search zone 3 for suss item → secure suss item → return to slot 3 → patrol',
   'ALOHA: Standby → drive to box → open lid → scan contents → dock',
   '',
 ]
@@ -185,5 +185,69 @@ describe('the ALOHA’s photos of the box', () => {
     )
     expect(read.warnings.map((w) => w.text)).toEqual([expect.stringMatching(/^Contents photo: No photo: nothing from the left wrist camera/)])
     expect(read.contents).toMatchObject({ state: 'ready', objects: [] })
+  })
+})
+
+describe('Continue mission: one output, the ended run’s then the continued run’s', () => {
+  const APPROVED = [...UP_TO_PROMPT, 'Operator approval (approve/deny): [DEMO] Plan SR2-01 approved, waiting for every robot to reach its slot']
+  const SWEEP = ['', '=== Sweep: every robot sweeps its zone ===', '[FLEET] Sent: 741 (3 WP), 665 (3 WP), 738 (3 WP) are starting']
+  const FOUND = '[DETECT] Box found by robot 738 at x=1.45 y=6.51 (map), 1.6 m away, confidence 1.00, image none'
+  const INSPECTED = [
+    '=== Cordon: R1 and R2 cordon off zone 3 ===',
+    '[DEMO] Zone 3 cordoned off',
+    '=== Aloha: drive to the box, dock and open the lid ===',
+    '[INSPECT] Box contents: wire 0.81; image demo/detections/contents_20261126_090000.jpg',
+    '[DEMO] ALOHA done at the box',
+    '=== Verdict: the operator marks the box’s contents ===',
+  ]
+  const read = (texts: string[]) => readMission(linesOf(texts), '', ctx, 0)
+  const status = (r: ReturnType<typeof read>, id: string) => r.phases.find((p) => p.id === id)?.status
+
+  it('continues where it ended: the phase it was in, the formation for a plan never decided, else the next phase', () => {
+    expect(continueFromOf(read([...APPROVED, ...SWEEP, '[MISSION] exit 130']).phases)).toBe('sweep')
+    expect(continueFromOf(read([...UP_TO_PROMPT, '[MISSION] exit 130']).phases)).toBe('formation')
+    // stopped after the approval, while the dogs drove to their slots: the sweep is next
+    expect(continueFromOf(read([...APPROVED, '[MISSION] exit 130']).phases)).toBe('sweep')
+    expect(continueFromOf(read([...APPROVED, ...SWEEP, FOUND, ...INSPECTED, '[MISSION] exit 130']).phases)).toBe('verdict')
+  })
+
+  it('a mission that ended in its patrol, or before it, has nothing to continue', () => {
+    expect(continueFromOf(read(['=== Patrol: type the operator instruction and press ENTER at any time to break the loop ===', '[MISSION] exit 130']).phases)).toBeNull()
+    expect(continueFromOf(read(['No demo/waypoints/current/sweep.json: record it', '[MISSION] exit 1']).phases)).toBeNull()
+  })
+
+  it('the sweep starts over: the instruction and the approved plan stay, the box is to find again, the end is forgotten', () => {
+    const r = read([...APPROVED, ...SWEEP, FOUND, '[FLEET] Not sent: no odometry yet on /ODOM_relayed_741', 'Traceback (most recent call last):', '[MISSION] exit 130', '[MISSION] continue sweep', '[DEMO] Continuing the mission from Sweep', ...SWEEP])
+    expect(r.instruction?.text).toBe(ctx.defaultInstruction)
+    expect(r.plans.map((p) => p.status)).toEqual(['executing'])
+    expect([status(r, 'approval'), status(r, 'sweep'), status(r, 'cordon')]).toEqual(['done', 'active', 'pending'])
+    expect(r).toMatchObject({ exit: null, failure: null, warnings: [], detection: null, awaiting: null })
+    expect(r.timeline.map((e) => e.text)).toContain('Mission continued from the sweep')
+  })
+
+  it('the verdict is asked again on the photo already taken', () => {
+    const r = readMission(
+      linesOf([...APPROVED, ...SWEEP, FOUND, ...INSPECTED, '[MISSION] exit 130', '[MISSION] continue verdict', '[DEMO] Continuing the mission from Verdict', '=== Verdict: the operator marks the box’s contents ===']),
+      'Operator verdict (anomaly/clear): ',
+      ctx,
+      0,
+    )
+    expect(r.awaiting).toBe('verdict')
+    expect(r.detection).toMatchObject({ by: 'r3' })
+    expect(r.contents).toMatchObject({ state: 'ready', objects: [{ label: 'wire', confidence: 0.81 }] })
+    expect([status(r, 'inspect'), status(r, 'verdict')]).toEqual(['done', 'active'])
+  })
+
+  it('a plan left waiting is undecided, and the formation writes a new one', () => {
+    const r = read([...UP_TO_PROMPT, '[MISSION] exit 130', '[MISSION] continue formation', '=== Formation: every robot to its slot in the line ===', '[DEMO] Generating a plan...'])
+    expect(r.plans.map((p) => [p.n, p.status])).toEqual([
+      [1, 'undecided'],
+      [2, 'generating'],
+    ])
+    expect(status(r, 'approval')).toBe('active')
+  })
+
+  it('a continued run that could not start can be continued again from the same phase', () => {
+    expect(continueFromOf(read([...APPROVED, ...SWEEP, '[MISSION] exit 130', '[MISSION] continue sweep']).phases)).toBe('sweep')
   })
 })

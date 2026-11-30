@@ -20,6 +20,9 @@ export interface FrameBox {
 }
 
 export type PhaseId = 'ready' | 'patrol' | 'formation' | 'approval' | 'sweep' | 'cordon' | 'inspect' | 'verdict' | 'return'
+/** The phases a mission can continue from (run_demo.sh's FROM): the approval continues from the formation, which writes
+ * the plan again, and a mission that ended in its patrol starts over */
+export type ContinueFrom = 'formation' | 'sweep' | 'cordon' | 'inspect' | 'verdict' | 'return'
 export type PhaseStatus = 'pending' | 'active' | 'done' | 'failed' | 'stopped' | 'skipped'
 export type PlanStatusKey =
   | 'generating'
@@ -200,8 +203,11 @@ export interface MissionSnapshot {
     stopRequestedAt: Ms | null
     /** What the mission waits for from the operator */
     awaiting: null | 'instruction' | 'approval' | 'verdict'
-    /** What keeps the mission from starting; empty when Start is possible */
+    /** What keeps the mission from starting; empty when Start is possible. Continue mission needs it empty too */
     blockers: Notice[]
+    /** Once the mission ended short of its end (stopped, failed, E-STOP), the phase Continue mission starts again from,
+     * keeping what came before it; null when there is nothing to continue */
+    continueFrom: ContinueFrom | null
   }
   phases: PhaseFacts[]
   /** The instruction last sent; usedDefault when the operator sent the field empty */
@@ -230,6 +236,8 @@ export interface MissionSnapshot {
 /** What the operator can ask of the mission */
 export type MissionCommand =
   | { type: 'start' }
+  /** Once it ended short of its end: run_demo.sh again from run.continueFrom, what came before it kept */
+  | { type: 'continue' }
   /** Graceful, like Ctrl+C: no new waypoints, each robot finishes the one it drives to, the arms freeze */
   | { type: 'stop' }
   | { type: 'force-stop' }

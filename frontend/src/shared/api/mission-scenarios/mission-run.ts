@@ -329,9 +329,9 @@ export const PLAN_SR2 = {
   title: 'Search zones 1–3',
   summary: 'about 5 min',
   steps: [
-    { robot: 'r1' as const, items: ['Sweep zone 1', 'Cordon zone 3', 'Return to slot 1', 'Patrol'] },
-    { robot: 'r2' as const, items: ['Sweep zone 2', 'Cordon zone 3', 'Return to slot 2', 'Patrol'] },
-    { robot: 'r3' as const, items: ['Sweep zone 3', 'Report suspicious item', 'Watch suspicious item', 'Return to slot 3', 'Patrol'] },
+    { robot: 'r1' as const, items: ['Search zone 1 for suspicious item', 'Secure suspicious item', 'Return to slot 1', 'Patrol'] },
+    { robot: 'r2' as const, items: ['Search zone 2 for suspicious item', 'Secure suspicious item', 'Return to slot 2', 'Patrol'] },
+    { robot: 'r3' as const, items: ['Search zone 3 for suspicious item', 'Secure suspicious item', 'Return to slot 3', 'Patrol'] },
     { robot: 'aloha' as const, items: ['Standby', 'Drive to box', 'Open lid', 'Scan contents', 'Dock'] },
   ],
 }

@@ -20,7 +20,7 @@ export function useMissionToasts(): void {
     pushToast({
       tone: 'finding',
       title: 'Anomalous object identified',
-      body: `${robotOf(detection.by).label} · ${id} stopped ${formatNumber(detection.distM, 1)} m from it at (${formatNumber(detection.x)}, ${formatNumber(detection.y)})`,
+      body: `${robotOf(detection.by).label} · ${id} found it ${formatNumber(detection.distM, 1)} m away at (${formatNumber(detection.x)}, ${formatNumber(detection.y)}) and is locked on to it`,
     })
   }, [snap])
 }

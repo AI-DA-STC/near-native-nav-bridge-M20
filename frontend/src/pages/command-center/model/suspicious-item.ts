@@ -1,9 +1,12 @@
 import type { MissionSnapshot } from '@/shared/api'
+import { robotOf, type RobotKey } from '@/shared/config'
 import { formatPercent, formatTimeOfDay, type Tone } from '@/shared/lib'
 import type { DetectionBox } from '@/shared/ui/DetectionImage'
 import type { IconName } from '@/shared/ui/Icon'
 
 export interface FindingView {
+  /** The robot that found it, and stays locked on to it */
+  by: RobotKey
   /** The finding robot's photo of the box, when its report has one; empty when found by reaching it (demo/find_box.py) */
   snapshot: string
   /** Found where demo/assets/box.json has it, by a robot that reached it (demo/find_box.py reports confidence 1.00), not
@@ -39,13 +42,20 @@ export interface ImageView {
 }
 
 export interface SuspiciousItemView {
-  /** What the panel shows: what it waits for (R3 to reach the box), then the box R3 found with its photo, then the
-   * ALOHA's photo of the contents */
+  /** What the panel shows: what it waits for (every dog searching), then the box the robot that found it locked on to,
+   * with its photo, then the ALOHA's photo of the contents */
   stage: 'waiting' | 'finding' | 'contents'
   status: { tone: Tone; icon: IconName; text: string }
   finding: FindingView | null
   contents: ContentsView | null
   images: { finding: ImageView | null; contents: ImageView | null }
+}
+
+/** The alarm: the ALOHA's photos show something in the box, and the operator has not given the verdict yet. The
+ * screen's outline blinks red meanwhile, to call for a decision on an intervention; the verdict, either way, ends it */
+export function anomalyAlarmOf(snap: MissionSnapshot): boolean {
+  const { run, contents, verdict } = snap
+  return run.status === 'running' && contents.state === 'ready' && contents.objects.length > 0 && verdict === null
 }
 
 /** The contents photo, while the Operator panel does not show it for the verdict */
@@ -78,6 +88,7 @@ export function contentsImageOf(snap: MissionSnapshot): ImageView | null {
 function findingOf(snap: MissionSnapshot): FindingView | null {
   const { detection } = snap
   return detection && {
+    by: detection.by,
     snapshot: detection.snapshot.url,
     atKnownPlace: detection.confidence >= 1 && detection.refinements === 0,
     detection: detection.snapshot.box ? { ...detection.snapshot.box, label: 'box', confidence: detection.confidence } : null,
@@ -110,12 +121,16 @@ export function suspiciousItemOf(snap: MissionSnapshot, contentsInOperator: bool
   const finding = findingOf(snap)
   const contents = contentsOf(snap)
   const stage = contents && contents.state !== 'waiting' && !contentsInOperator ? 'contents' : finding ? 'finding' : 'waiting'
+  // Until it is found, no robot is singled out: every dog searches its zone
+  const searching = snap.phases.some((p) => p.id === 'sweep' && p.status === 'active')
   const status: SuspiciousItemView['status'] =
     stage === 'contents'
       ? { tone: 'live', icon: 'camera', text: 'ALOHA photo' }
       : finding
-        ? { tone: 'warn', icon: 'warn', text: 'Object identified' }
-        : { tone: 'neutral', icon: 'wait', text: 'Waiting for R3' }
+        ? { tone: 'warn', icon: 'warn', text: `${robotOf(finding.by).label} found it · locked on` }
+        : searching
+          ? { tone: 'live', icon: 'wait', text: 'R1–R3 searching' }
+          : { tone: 'neutral', icon: 'wait', text: 'Not found yet' }
   return {
     stage,
     status,

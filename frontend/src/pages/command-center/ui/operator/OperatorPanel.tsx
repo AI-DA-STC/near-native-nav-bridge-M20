@@ -9,7 +9,7 @@ import { decidePlan } from '../../api/decide-plan'
 import { markVerdict } from '../../api/mark-verdict'
 import { sendInstruction } from '../../api/send-instruction'
 import { isOperatorsTurn, type OperatorTurn } from '../../model/operator-turn'
-import { contentsImageOf, contentsOf, type ImageView } from '../../model/suspicious-item'
+import { anomalyAlarmOf, contentsImageOf, contentsOf, type ImageView } from '../../model/suspicious-item'
 import { ContentsPhoto } from '../suspicious-item/ContentsPhoto'
 import { InstructionInput } from './InstructionInput'
 import { OperatorPrompt } from './OperatorPrompt'
@@ -31,13 +31,15 @@ export interface OperatorPanelProps {
   turn: OperatorTurn
   /** Start mission, owned by the app */
   startControl?: ReactNode
+  /** Continue mission, owned by the app: under the outcome once the mission ended short of its end */
+  continueControl?: ReactNode
   onExpand: (image: ImageView) => void
   /** 1280×720: the plan card leaves out the instruction, which stays in the plan history */
   compact?: boolean
 }
 
 /** The operator's decisions: its content follows the mission, and it turns hot when it is their turn */
-export function OperatorPanel({ snap, turn, startControl, onExpand, compact = false }: OperatorPanelProps) {
+export function OperatorPanel({ snap, turn, startControl, continueControl, onExpand, compact = false }: OperatorPanelProps) {
   const [confirm, setConfirm] = useState<'approve' | 'anomaly' | 'clear' | null>(null)
   const close = () => setConfirm(null)
   const hot = isOperatorsTurn(turn)
@@ -114,6 +116,7 @@ export function OperatorPanel({ snap, turn, startControl, onExpand, compact = fa
         <OperatorPrompt
           eyebrow={turn.decided ? 'Verdict given' : 'Your decision · Verdict'}
           question={turn.decided ? 'Return to formation: the dogs drive back to their slots.' : 'ANOMALY or CLEAR?'}
+          detail={anomalyAlarmOf(snap) ? 'The photos show suspicious items in the box: the screen blinks red until you decide.' : undefined}
         >
           {contents ? <ContentsPhoto contents={contents} layout="row" onExpand={contentsImage ? () => onExpand(contentsImage) : undefined} /> : null}
           <VerdictPanel decided={turn.decided?.value} decidedAt={turn.decided?.at} onAnomaly={() => setConfirm('anomaly')} onClear={() => setConfirm('clear')} />
@@ -121,7 +124,14 @@ export function OperatorPanel({ snap, turn, startControl, onExpand, compact = fa
       )
       break
     case 'outcome':
-      body = <OutcomeSummary outcome={turn.outcome} verdict={turn.verdict} total={turn.total} reason={turn.reason} facts={turn.facts} />
+      body = (
+        <>
+          <OutcomeSummary outcome={turn.outcome} verdict={turn.verdict} total={turn.total} reason={turn.reason} facts={turn.facts} />
+          {turn.resume ? (
+            <OperatorPrompt className="cc-ccpage__resume" eyebrow="Continue" question={`Continue from ${turn.resume.phase}?`} detail={turn.resume.detail} actions={continueControl} />
+          ) : null}
+        </>
+      )
       break
   }
 
@@ -140,7 +150,7 @@ export function OperatorPanel({ snap, turn, startControl, onExpand, compact = fa
           if (approving) void answered(decidePlan(approving.n, 'approve'), `Plan ${approving.id} approved`, 'The sweep starts.')
         }}
       >
-        <p>R1, R2 and R3 sweep zones 1–3, about 5 minutes. The ALOHA stays on standby until the cordon is in place.</p>
+        <p>R1, R2 and R3 search zones 1–3 for the suspicious item, about 5 minutes. The ALOHA stays on standby until the cordon is in place.</p>
       </ConfirmModal>
       <ConfirmModal
         open={confirm === 'anomaly'}

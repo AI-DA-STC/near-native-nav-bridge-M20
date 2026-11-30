@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import type { EStopFacts } from '../src/shared/api/mission-stream.ts'
+import type { ContinueFrom, EStopFacts } from '../src/shared/api/mission-stream.ts'
 import type { RobotKey } from '../src/shared/config/fleet.ts'
 import { afterEcho } from './command-output.ts'
 import type { OutputLine } from './mission-output.ts'
@@ -11,10 +11,14 @@ import { command, settle, typeChecked } from './step-shell.ts'
 /* The mission, as README "Running the demo" runs it by hand: demo/run_demo.sh on the plan in use, in a laptop terminal
  * with the Step 3 exports, answered as typed (the instruction, approve or deny, anomaly or clear). Stop is Ctrl+C;
  * Force stop closes the terminal. E-STOP sends each dog `nav_cmd_bridge estop`, cancels the ALOHA's move_base, and
- * ends the run. */
+ * ends the run. Continue mission runs the script again from a phase (FROM=), after the ended run's output. */
 
 /** Ends the typed line so the exit code reaches the page: run_demo.sh exits 0, 130 on Ctrl+C, else failed */
 export const EXIT_MARK = '[MISSION] exit'
+
+/** The line put between an ended run's output and the run that continues it: "[MISSION] continue sweep". readMission
+ * takes the mission up again from that phase */
+export const CONTINUE_MARK = '[MISSION] continue'
 
 export interface MissionRunDeps {
   /** The Mission terminal (opened on first use) */
@@ -31,9 +35,9 @@ export interface EStopTarget {
   ip: string | null
 }
 
-/** The command run_demo.sh is started with */
-export function missionCommand(script: string, waypoints: string, r3: string | null): string {
-  const env = [`WAYPOINTS=${waypoints}`, ...(r3 ? [`R3=${r3}`] : []), 'DETECT=fixed'].join(' ')
+/** The command run_demo.sh is started with: from the start, or from a phase to continue the mission */
+export function missionCommand(script: string, waypoints: string, r3: string | null, from: ContinueFrom | null = null): string {
+  const env = [`WAYPOINTS=${waypoints}`, ...(r3 ? [`R3=${r3}`] : []), 'DETECT=fixed', ...(from ? [`FROM=${from}`] : [])].join(' ')
   // No echo while it runs: what the operator answers does not come back as output
   return `stty -echo; ${env} ${script}; echo "${EXIT_MARK} $?"; stty echo`
 }
@@ -58,6 +62,8 @@ export class MissionRun {
   private envFor: string | null = null
   private abort: AbortController | null = null
   private seen = 0
+  /** Where this run's own lines start in `lines`: a continued run follows the output of the runs before it */
+  private ownFrom = 0
 
   constructor(deps: MissionRunDeps) {
     this.deps = deps
@@ -67,14 +73,20 @@ export class MissionRun {
     return this.status === 'running' || this.status === 'stopping'
   }
 
-  async start(waypoints: string, r3: string | null): Promise<void> {
+  /** From the start, or from `phase` once the mission ended: the ended run's output stays, and its clock goes on */
+  async start(waypoints: string, r3: string | null, phase: ContinueFrom | null = null): Promise<void> {
     if (this.live) throw new Error('The mission is running')
+    if (phase && this.status !== 'ended') throw new Error('Nothing to continue: no mission has ended')
     const shell = this.deps.terminal()
     this.shell = shell
     const abort = new AbortController()
     this.abort = abort
-    Object.assign(this, { status: 'running', startedAt: Date.now(), endedAt: null, stopRequestedAt: null, lines: [], pending: '', error: null, estop: null, estopped: false })
+    const now = Date.now()
+    Object.assign(this, { status: 'running', endedAt: null, stopRequestedAt: null, pending: '', error: null, estop: null, estopped: false })
+    if (phase) this.lines.push({ at: now, text: `${CONTINUE_MARK} ${phase}` })
+    else Object.assign(this, { startedAt: now, lines: [] })
     this.seen = 0
+    this.ownFrom = this.lines.length
     this.deps.onChange()
     try {
       await settle(shell, abort.signal)
@@ -87,7 +99,7 @@ export class MissionRun {
       this.finish(error instanceof Error ? error.message : String(error))
       throw error
     }
-    const text = missionCommand(this.deps.script, waypoints, r3)
+    const text = missionCommand(this.deps.script, waypoints, r3, phase)
     shell.setActivity(this.deps.script)
     const from = shell.mark()
     shell.write(`${text}\r`)
@@ -173,7 +185,7 @@ export class MissionRun {
       this.pending = pending
       this.deps.onChange()
     }
-    return this.lines.some((l) => l.text.startsWith(EXIT_MARK))
+    return this.lines.slice(this.ownFrom).some((l) => l.text.startsWith(EXIT_MARK))
   }
 
   private finish(error: string | null): void {
@@ -190,6 +202,7 @@ export class MissionRun {
   reset(): void {
     if (this.live) return
     Object.assign(this, { status: 'idle', startedAt: null, endedAt: null, stopRequestedAt: null, lines: [], pending: '', error: null, estop: null, estopped: false })
+    this.ownFrom = 0
   }
 
   /** Server shutdown: Ctrl+C, then close the terminal */

@@ -1,4 +1,4 @@
-import type { MissionSnapshot, PhaseId, PlanFacts, PlanStatusKey } from '@/shared/api'
+import type { ContinueFrom, MissionSnapshot, PhaseId, PlanFacts, PlanStatusKey } from '@/shared/api'
 import { FLEET, type RobotKey } from '@/shared/config'
 import { formatDuration, formatNumber, formatPercent, formatTimeOfDay } from '@/shared/lib'
 import type { StepStatus } from '@/shared/ui/StatusMark'
@@ -34,7 +34,16 @@ export type OperatorTurn =
   | { kind: 'approval'; plan: PlanView; shortOfSlot: ShortOfSlot[] }
   | { kind: 'running'; eyebrow: string; question: string; detail: string }
   | { kind: 'verdict'; decided: { value: 'anomaly' | 'clear'; at: string } | null }
-  | { kind: 'outcome'; outcome: Outcome; verdict: 'anomaly' | 'clear' | null; total: string | null; reason: string | null; facts: Array<{ label: string; value: string; mono?: boolean }> }
+  | {
+      kind: 'outcome'
+      outcome: Outcome
+      verdict: 'anomaly' | 'clear' | null
+      total: string | null
+      reason: string | null
+      facts: Array<{ label: string; value: string; mono?: boolean }>
+      /** Where Continue mission picks the mission up, once it ended short of its end */
+      resume: { phase: string; detail: string } | null
+    }
 
 const phaseStatus = (snap: MissionSnapshot, id: PhaseId): StepStatus => snap.phases.find((p) => p.id === id)?.status ?? 'pending'
 
@@ -54,15 +63,10 @@ const DOG_STEPS: Array<(snap: MissionSnapshot) => StepStatus> = [
 
 /** Which part of the mission each step of plan SR2 is, by its position in the robot's list */
 const STEPS: Record<RobotKey, Array<(snap: MissionSnapshot) => StepStatus>> = {
+  // Every dog has the same steps: which one finds the item is not known until it does
   r1: DOG_STEPS,
   r2: DOG_STEPS,
-  r3: [
-    (s) => phaseStatus(s, 'sweep'),
-    (s) => (s.detection ? 'done' : 'pending'),
-    (s) => spanStatus(s, ['cordon', 'inspect', 'verdict']),
-    (s) => phaseStatus(s, 'return'),
-    () => 'pending',
-  ],
+  r3: DOG_STEPS,
   aloha: [
     (s) => (phaseStatus(s, 'inspect') !== 'pending' ? 'done' : spanStatus(s, ['sweep', 'cordon'])),
     (s) => {
@@ -128,6 +132,21 @@ function startTurn(snap: MissionSnapshot): OperatorTurn {
   }
 }
 
+/** What Continue mission does from each phase: the phase starts over, what came before it is kept */
+const RESUME: Record<ContinueFrom, string> = {
+  formation: 'The dogs drive to their slots and the planner writes the plan again, for you to approve or deny.',
+  sweep: 'Every dog sweeps its zone again from its first waypoint, searching for the item.',
+  cordon: 'R1 and R2 cordon off zone 3 again; R3 stays locked on the item.',
+  inspect: 'The ALOHA drives to the box, docks and photographs the contents again.',
+  verdict: 'You give the verdict on the contents photo already taken.',
+  return: 'Every dog drives back to its slot in the line.',
+}
+
+function resumeOf(from: ContinueFrom | null): { phase: string; detail: string } | null {
+  const phase = from && PHASES.find((p) => p.id === from)
+  return from && phase ? { phase: `${phase.n} · ${phase.name}`, detail: `${RESUME[from]} What came before it is kept.` } : null
+}
+
 const NEXT_VERDICT = 'Next decision · Verdict'
 
 function runningTurn(snap: MissionSnapshot, active: PhaseId | undefined): OperatorTurn {
@@ -140,7 +159,9 @@ function runningTurn(snap: MissionSnapshot, active: PhaseId | undefined): Operat
       return {
         kind: 'running',
         eyebrow: NEXT_VERDICT,
-        question: detection ? 'Sweep running: R3 has found the box.' : 'Sweep running: every robot sweeps its zone.',
+        question: detection
+          ? `Sweep running: ${FLEET[detection.by].label} has found the suspicious item and is locked on to it.`
+          : 'Sweep running: R1, R2 and R3 search their zones for the suspicious item.',
         detail: 'Cordon follows when every route is done; then the ALOHA drives to the box and photographs the contents. You give the verdict.',
       }
     case 'cordon':
@@ -148,7 +169,7 @@ function runningTurn(snap: MissionSnapshot, active: PhaseId | undefined): Operat
         kind: 'running',
         eyebrow: NEXT_VERDICT,
         question: 'Cordon: R1 and R2 are closing off zone 3.',
-        detail: 'R3 watches the item. Then the ALOHA drives to the box, docks and raises its arms; you give the verdict on its photos of the box.',
+        detail: 'R3 stays locked on the item. Then the ALOHA drives to the box, docks and raises its arms; you give the verdict on its photos of the box.',
       }
     case 'inspect': {
       const { docking, arms } = robots.aloha
@@ -208,7 +229,7 @@ function outcomeTurn(snap: MissionSnapshot): OperatorTurn {
       if (estop) facts.push({ label: 'Confirmed', value: `${estop.results.filter((r) => r.state === 'confirmed').length}/${estop.results.length}` })
       break
   }
-  return { kind: 'outcome', outcome, verdict: verdict?.value ?? null, total, reason, facts }
+  return { kind: 'outcome', outcome, verdict: verdict?.value ?? null, total, reason, facts, resume: resumeOf(run.continueFrom) }
 }
 
 export function operatorTurnOf(snap: MissionSnapshot): OperatorTurn {

@@ -1,5 +1,6 @@
 import type {
   ContentsFacts,
+  ContinueFrom,
   DetectionFacts,
   LogTag,
   MissionEvent,
@@ -14,7 +15,8 @@ import type { RobotKey } from '../src/shared/config/fleet.ts'
 /* What demo/run_demo.sh prints, read back into the mission's facts: its phase banners (=== Sweep: … ===), its [DEMO]
  * lines and prompts, fleet_management.py's [FLEET] lines, the ALOHA's [ALOHA], arm poses and [INSPECT] lines,
  * find_box.py's [DETECT] lines. The same reading as demo/demo_gui.py's, but a dog's waypoint ends ARRIVED, STOPPED
- * SHORT or TIMEOUT (only the ALOHA's says SUCCEEDED). Pure: the whole output is read again on every change. */
+ * SHORT or TIMEOUT (only the ALOHA's says SUCCEEDED). Pure: the whole output is read again on every change. A continued
+ * mission is one output: the ended run's, the server's "[MISSION] continue <phase>", then the new run's. */
 
 export interface OutputLine {
   at: number
@@ -85,6 +87,26 @@ export interface ReadContext {
 
 const PLAN_ROLE: Readonly<Record<string, RobotKey>> = { R1: 'r1', R2: 'r2', R3: 'r3', ALOHA: 'aloha' }
 
+const CONTINUE_NAME: Readonly<Record<ContinueFrom, string>> = {
+  formation: 'the formation',
+  sweep: 'the sweep',
+  cordon: 'the cordon',
+  inspect: 'the ALOHA’s inspection',
+  verdict: 'the verdict',
+  return: 'the return to formation',
+}
+
+/** Where Continue mission starts again once the mission ended short of its end: the phase it ended in, or the next one
+ * when it ended between two (stopped after the approval, before the sweep). The approval goes back to the formation,
+ * which writes the plan again; a mission that ended in its patrol or before it has nothing to continue. */
+export function continueFromOf(phases: readonly PhaseFacts[]): ContinueFrom | null {
+  const active = phases.find((p) => p.status === 'active' && p.id !== 'ready')
+  const lastDone = phases.findLast((p) => p.status === 'done')
+  const id = active?.id ?? (lastDone ? PHASE_ORDER[PHASE_ORDER.indexOf(lastDone.id) + 1] : undefined)
+  if (id === undefined || id === 'ready' || id === 'patrol') return null
+  return id === 'approval' ? 'formation' : id
+}
+
 /** The script's prompts. They end without a newline and the answer is not echoed (stty -echo), so whatever is printed
  * next joins their line: the formation drive's [FLEET] lines while the plan waits, or the script's own reply */
 const PROMPTS: ReadonlyArray<readonly [string, 'approval' | 'verdict']> = [
@@ -148,6 +170,30 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
   }
   let capturing: PlanFacts | null = null
   let routePhase: PhaseId = 'patrol'
+  /** Continue mission: the phase starts over, what came before it stays (the instruction, the approved plan, the box
+   * once the sweep is behind, its contents photo for a verdict), and the ended run's failure and warnings go */
+  const continueAt = (from: ContinueFrom, at: number) => {
+    const index = PHASE_ORDER.indexOf(from)
+    for (const p of read.phases) {
+      const i = PHASE_ORDER.indexOf(p.id)
+      if (i < index) {
+        if (p.status === 'active') Object.assign(p, { status: 'done', endedAt: at })
+      } else if (i === index) Object.assign(p, { status: 'active', startedAt: p.startedAt ?? at, endedAt: null, detail: 'Continuing the mission' })
+      else Object.assign(p, { status: 'pending', endedAt: null })
+    }
+    for (const plan of read.plans) if (plan.status === 'generating' || plan.status === 'awaiting') plan.status = 'undecided'
+    Object.assign(read, { awaiting: null, exit: null, failure: null, warnings: [], navWaiting: false })
+    const fresh = emptyRead()
+    if (index <= PHASE_ORDER.indexOf('sweep')) read.detection = null
+    if (index <= PHASE_ORDER.indexOf('inspect')) {
+      Object.assign(read, { contents: fresh.contents, docking: fresh.docking, arms: fresh.arms })
+      delete read.routes.aloha
+    }
+    if (index <= PHASE_ORDER.indexOf('verdict')) read.verdict = null
+    routePhase = from
+    capturing = null
+    event(at, 'OPERATOR', `Mission continued from ${CONTINUE_NAME[from]}`)
+  }
 
   // Starting: the script's first banner ends Ready
   phase('ready').startedAt = startedAt
@@ -250,6 +296,10 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
     }
     if (/^Still .* off after/.test(text)) {
       warn('arms', at, `ALOHA arms: ${text}`, null, 'aloha')
+      continue
+    }
+    if ((m = /^\[MISSION\] continue (formation|sweep|cordon|inspect|verdict|return)$/.exec(text))) {
+      continueAt(m[1] as ContinueFrom, at)
       continue
     }
     if ((m = /^\[MISSION\] exit (\d+)$/.exec(text))) {

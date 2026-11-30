@@ -18,12 +18,33 @@ export interface Lane {
   cells: Record<PhaseId, LaneCell>
 }
 
-/** Each robot's task in each phase, from plan SR2's steps */
+const dogTasks = (n: number): Record<PhaseId, string> => ({
+  ready: 'Bring-up',
+  patrol: 'Patrol loop',
+  formation: `To slot ${n}`,
+  approval: 'In slot',
+  sweep: `Search zone ${n}`,
+  // until the item is found, every dog is to secure it: which one cordons and which one locks on is not known yet
+  cordon: 'Secure item',
+  inspect: 'Secure item',
+  verdict: 'Hold',
+  return: `Return to slot ${n}`,
+})
+
+/** Each robot's task in each phase, from plan SR2's steps, before the item is found */
 const TASKS: Record<RobotKey, Record<PhaseId, string>> = {
-  r1: { ready: 'Bring-up', patrol: 'Patrol loop', formation: 'To slot 1', approval: 'In slot', sweep: 'Sweep zone 1', cordon: 'Cordon zone 3', inspect: 'Hold cordon', verdict: 'Hold', return: 'Return to slot 1' },
-  r2: { ready: 'Bring-up', patrol: 'Patrol loop', formation: 'To slot 2', approval: 'In slot', sweep: 'Sweep zone 2', cordon: 'Cordon zone 3', inspect: 'Hold cordon', verdict: 'Hold', return: 'Return to slot 2' },
-  r3: { ready: 'Bring-up', patrol: 'Patrol loop', formation: 'To slot 3', approval: 'In slot', sweep: 'Sweep zone 3 · search', cordon: 'Watch item', inspect: 'Watch item', verdict: 'Hold', return: 'Return to slot 3' },
+  r1: dogTasks(1),
+  r2: dogTasks(2),
+  r3: dogTasks(3),
   aloha: { ready: 'Ready', patrol: 'Standby', formation: 'Standby', approval: 'Standby', sweep: 'Standby', cordon: 'Waits for cordon', inspect: 'Drive · dock · lid · scan', verdict: 'Hold', return: 'Dock' },
+}
+
+/** Once it is found: the robot that found it stays locked on to it, the others cordon it off */
+function taskOf(snap: MissionSnapshot, robot: RobotKey, id: PhaseId): string {
+  const by = snap.detection?.by
+  if (!by || robot === 'aloha') return TASKS[robot][id]
+  if (robot === by) return id === 'sweep' ? `${TASKS[robot].sweep} · found it` : id === 'cordon' || id === 'inspect' ? 'Locked on item' : TASKS[robot][id]
+  return id === 'cordon' ? 'Cordon zone 3' : id === 'inspect' ? 'Hold cordon' : TASKS[robot][id]
 }
 
 /** The phases the ALOHA has nothing to do in */
@@ -61,7 +82,7 @@ export function taskLanesOf(snap: MissionSnapshot): Lane[] {
                 ? (routeProgress(facts.route) + snap.robots.aloha.arms.pose / snap.robots.aloha.arms.of) / 2
                 : null
               : routeProgress(facts.route)
-        return [id, { text: facts.inMission ? TASKS[robot][id] : '—', state, progress }]
+        return [id, { text: facts.inMission ? taskOf(snap, robot, id) : '—', state, progress }]
       }),
     ) as Record<PhaseId, LaneCell>
     return { robot, cells }

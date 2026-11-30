@@ -113,6 +113,8 @@ export function createReplaySource(options: { state?: number; now?: () => Ms } =
         if (run.blockers.length) return refuse(blocking(run.blockers[0]))
         enter(presetOf(2), { at: 2, ctx: DEFAULT_CONTEXT, verdict: 'clear', notices: [] })
         return ok
+      case 'continue':
+        return refuse('The replay has no Continue mission: start it again')
       case 'stop':
         if (run.status !== 'running') return refuse('The mission is not running')
         stop = { at: now(), end: null }

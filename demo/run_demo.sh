@@ -6,6 +6,9 @@
 # looks for nothing. Every robot sweeps its whole route either way. The Aloha's photos of the box's contents go to the
 # Roboflow workflow (aloha/inspect_box.py), which needs ROBOFLOW_API_KEY. Ctrl+C ends the demo: no more waypoints are
 # sent, each robot still drives to the one it has, and the Aloha's arms stop where they are.
+# FROM=<phase> starts at that phase and skips the ones before it (the Command center's Continue mission): patrol (the
+# default), formation (then the plan and its approval), sweep, cordon, inspect (the Aloha), verdict or return. The phase
+# starts over: a dog sweeps its route from its first waypoint again.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,6 +20,16 @@ if [[ $DETECT != fixed && $DETECT != 0 ]]; then
     echo "DETECT=$DETECT: use DETECT=fixed (the default) or DETECT=0. The YOLO detector on R3's camera (DETECT=1) is gone" >&2
     exit 1
 fi
+FROM=${FROM:-patrol}
+declare -A ORDER=([patrol]=1 [formation]=2 [sweep]=3 [cordon]=4 [inspect]=5 [verdict]=6 [return]=7)
+if [[ -z ${ORDER[$FROM]:-} ]]; then
+    echo "FROM=$FROM: use patrol, formation, sweep, cordon, inspect, verdict or return" >&2
+    exit 1
+fi
+
+runs() {  # whether this run goes through phase $1: FROM is that phase or an earlier one
+    (( ORDER[$1] >= ORDER[$FROM] ))
+}
 
 fleet() {
     python3 "$HERE/../scripts/fleet_management.py" "$1" --load "$WAYPOINTS/$2.json" --ros-args -p show_box:=${3:-false} &
@@ -44,71 +57,92 @@ if [[ ! -f $WAYPOINTS/manipulator.json ]]; then
 fi
 trap 'exit 130' INT
 trap 'kill $(jobs -p) 2>/dev/null || true; wait' EXIT
+if [[ $FROM != patrol ]]; then
+    echo "[DEMO] Continuing the mission from ${FROM^}"
+fi
 
-while true; do
-    echo -e "\n=== Patrol: type the operator instruction and press ENTER at any time to break the loop ===\n"
-    fleet multi-waypoint-patrol patrol
-    read -r instruction
-    stop
-    echo -e "\n[DEMO] Operator: ${instruction:-$INSTRUCTION}"
+# Patrol, then the formation and the plan, until the operator approves one. FROM=formation starts at the formation; a
+# denied plan goes back to patrol either way
+if runs formation; then
+    patrol=$(runs patrol && echo yes || echo no)
+    while true; do
+        if [[ $patrol == yes ]]; then
+            echo -e "\n=== Patrol: type the operator instruction and press ENTER at any time to break the loop ===\n"
+            fleet multi-waypoint-patrol patrol
+            read -r instruction
+            stop
+            echo -e "\n[DEMO] Operator: ${instruction:-$INSTRUCTION}"
+        fi
+        patrol=yes
 
-    echo -e "\n=== Formation: every robot to its slot in the line ===\n"
-    fleet single-waypoint formation
-    echo "[DEMO] Generating a plan..."
-    sleep 5
-    cat <<'EOF'
+        echo -e "\n=== Formation: every robot to its slot in the line ===\n"
+        fleet single-waypoint formation
+        echo "[DEMO] Generating a plan..."
+        sleep 5
+        # Every dog searches: which one finds the item is not known until it does
+        cat <<'EOF'
 
 Plan SR2-01: search zones 1–3 (about 5 min)
-R1: Sweep zone 1 → cordon zone 3 → return to slot 1 → patrol
-R2: Sweep zone 2 → cordon zone 3 → return to slot 2 → patrol
-R3: Sweep zone 3 → report suss item → watch suss item → return to slot 3 → patrol
+R1: Search zone 1 for suss item → secure suss item → return to slot 1 → patrol
+R2: Search zone 2 for suss item → secure suss item → return to slot 2 → patrol
+R3: Search zone 3 for suss item → secure suss item → return to slot 3 → patrol
 ALOHA: Standby → drive to box → open lid → scan contents → dock
 
 EOF
-    answer=
-    until [[ $answer == approve || $answer == deny ]]; do
-        read -r -p "Operator approval (approve/deny): " answer
-        answer=${answer,,}
+        answer=
+        until [[ $answer == approve || $answer == deny ]]; do
+            read -r -p "Operator approval (approve/deny): " answer
+            answer=${answer,,}
+        done
+        if [[ $answer == approve ]]; then
+            break
+        fi
+        stop
+        echo "[DEMO] Plan SR2-01 denied: back to patrolling"
     done
-    if [[ $answer == approve ]]; then
-        break
-    fi
-    stop
-    echo "[DEMO] Plan SR2-01 denied: back to patrolling"
-done
 
-echo "[DEMO] Plan SR2-01 approved, waiting for every robot to reach its slot"
-wait "$pid"
-
-echo -e "\n=== Sweep: every robot sweeps its zone ===\n"
-if [[ $DETECT == fixed ]]; then  # the box is reported once R3 stops next to it; every robot sweeps its whole route
-    python3 "$HERE/find_box.py" --robot "$R3" &
-    fleet multi-waypoint sweep
-    wait "$pid"
-else  # DETECT=0, nothing to look for: every robot sweeps its whole route
-    fleet multi-waypoint sweep
+    echo "[DEMO] Plan SR2-01 approved, waiting for every robot to reach its slot"
     wait "$pid"
 fi
-echo "[DEMO] R3: suspicious item reported next to the box, watching it"
 
-echo -e "\n=== Cordon: R1 and R2 cordon off zone 3 ===\n"
-fleet single-waypoint cordon true
-wait "$pid"
-echo "[DEMO] Zone 3 cordoned off"
+if runs sweep; then
+    echo -e "\n=== Sweep: every robot sweeps its zone ===\n"
+    if [[ $DETECT == fixed ]]; then  # the box is reported once R3 stops next to it; every robot sweeps its whole route
+        python3 "$HERE/find_box.py" --robot "$R3" &
+        fleet multi-waypoint sweep
+        wait "$pid"
+        echo "[DEMO] R3 found the suspicious item and is locked on to it"
+    else  # DETECT=0, nothing to look for: every robot sweeps its whole route
+        fleet multi-waypoint sweep
+        wait "$pid"
+    fi
+fi
 
-echo -e "\n=== Aloha: drive to the box, dock and open the lid ===\n"
-# On the Aloha's ROS_DOMAIN_ID (aloha/bridge.sh), only for this command: the fleet stays on its own. In the foreground,
-# so that Ctrl+C also stops the arms
-ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh"
-echo "[DEMO] ALOHA done at the box"
+if runs cordon; then
+    echo -e "\n=== Cordon: R1 and R2 cordon off zone 3 ===\n"
+    fleet single-waypoint cordon true
+    wait "$pid"
+    echo "[DEMO] Zone 3 cordoned off"
+fi
 
-echo -e "\n=== Verdict: the operator marks the box's contents ===\n"
-verdict=
-until [[ $verdict == anomaly || $verdict == clear ]]; do
-    read -r -p "Operator verdict (anomaly/clear): " verdict
-    verdict=${verdict,,}
-done
-echo "[DEMO] Operator verdict: ${verdict^^}"
+if runs inspect; then
+    echo -e "\n=== Aloha: drive to the box, dock and open the lid ===\n"
+    # On the Aloha's ROS_DOMAIN_ID (aloha/bridge.sh), only for this command: the fleet stays on its own. In the
+    # foreground, so that Ctrl+C also stops the arms
+    ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh"
+    echo "[DEMO] ALOHA done at the box"
+fi
+
+verdict=clear  # FROM=return: the verdict was CLEAR, or the dogs would not be going back
+if runs verdict; then
+    echo -e "\n=== Verdict: the operator marks the box's contents ===\n"
+    verdict=
+    until [[ $verdict == anomaly || $verdict == clear ]]; do
+        read -r -p "Operator verdict (anomaly/clear): " verdict
+        verdict=${verdict,,}
+    done
+    echo "[DEMO] Operator verdict: ${verdict^^}"
+fi
 if [[ $verdict == clear ]]; then
     echo -e "\n=== Return to formation: every robot back to its slot in the line ===\n"
     fleet single-waypoint formation true
