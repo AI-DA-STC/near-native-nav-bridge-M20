@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-"""Teach and replay poses of the Aloha's two Piper arms through aloha/bridge.sh: manipulator.py teach|run [file.json].
-teach saves both puppet arms' joint positions (/puppet/joint_left, /puppet/joint_right) at every ENTER. run drives the
-puppet arms through the saved poses with /master/joint_left and /master/joint_right, which start_ms_piper.launch only
-follows with mode:=1 auto_enable:=true. Every move starts and stops gently, from the previous pose (from where the arms
-are, for the first) at --speed at most.
+"""Teach and replay poses of the Aloha's two Piper arms through aloha/bridge.sh:
+manipulator.py teach|run|inspect|home [file.json]. teach saves both puppet arms' joint positions (/puppet/joint_left,
+/puppet/joint_right) at every ENTER. The others drive the puppet arms through the saved poses with /master/joint_left
+and /master/joint_right, which start_ms_piper.launch only follows with mode:=1 auto_enable:=true. Every move starts and
+stops gently, from the previous pose (from where the arms are, for the first) at --speed at most. The arms hold the last
+pose they were sent once this ends.
 
-At the last pose but one (--photo-pose), before the arms go home, both wrist cameras photograph the box: the first frame
-each takes once the arms are there (their stamps and the arms' are both the ALOHA's clock, so the Wi-Fi's delay does not
-matter). The arms hold the pose until both photos are in, for at most 10 s, then 2 s longer. inspect_box.py then sends
-them to the Roboflow workflow, for what is in the box, while the arms go home. Ctrl+C stops sending: the arms stay where
-they are. Run with the bridge's ROS_DOMAIN_ID."""
+At --photo-pose (the inspection pose: the last pose but one by default), both wrist cameras photograph the box, then
+inspect_box.py sends the photos to the Roboflow workflow, for what is in the box.
+  run      every pose; the arms go on once the photos are in (inspect_box.py works meanwhile)
+  inspect  the poses up to the inspection pose; the photos; the box's contents; then the arms stay at the inspection
+           pose, until home sends them on
+  home     the poses after the inspection pose, from where the arms are: back to the last pose, the home pose
+
+A photo is a frame each wrist camera took once both arms had stopped at the inspection pose, by the stamps of the camera
+frames and of the arms' joint states, which are both the ALOHA's clock: the Wi-Fi's delay (the frames reach the laptop
+10 s and more after they were taken) only makes the photo arrive later, while the arms wait at the pose for it. Ctrl+C
+stops sending: the arms stay where they are. Run with the bridge's ROS_DOMAIN_ID."""
 
 import argparse
 import json
@@ -25,19 +32,24 @@ import rclpy
 from sensor_msgs.msg import CompressedImage, JointState
 
 ARMS = ("left", "right")
-RATE = 50  # Hz: commands to each arm while running
+RATE = 50  # Hz: commands to each arm while it moves
+HOLD_RATE = 5  # Hz: while it holds a pose, the same command again (it holds the last one anyway): less for the Wi-Fi
 GRIPPER = 6  # position index of the gripper opening, in m; joint0-5 are in rad
 GRIPPER_SPEED = 0.1  # m/s at most
 TOLERANCE = 0.05  # rad: how close joint0-5 get to a pose before the pause there
 SETTLE_S = 5.0  # longest wait for that
+STEADY_RAD = 0.005  # rad: an arm whose joints all stay within this of where they were has stopped...
+STEADY_S = 0.3  # ...once that has lasted this long, by its joint states' stamps
+BLOCKED_S = 3.0  # kept still this long short of the pose: they stopped there (blocked, or an offset)
+ARRIVE_TIMEOUT_S = 30.0  # longest wait at the inspection pose for both arms to have stopped there, as the laptop hears it
 # The wrist cameras, throttled JPEGs through aloha/bridge.sh (robot/stream.launch on the robot)
 CAMERAS = {"left": "/camera_l/color/image_throttled/compressed", "right": "/camera_r/color/image_throttled/compressed"}
-PHOTO_SETTLE_S = 0.3  # a photo is taken at least this long after the arms reached the pose: they have stopped shaking
-PHOTO_TIMEOUT_S = 10.0  # longest the arms wait at the pose for the photos
-PHOTO_HOLD_S = 2.0  # then they hold it this much longer, on top of --pause
+PHOTO_SETTLE_S = 0.5  # a photo is a frame taken at least this long after both arms stopped at the pose
+PHOTO_TIMEOUT_S = 60.0  # longest the arms wait at the pose for the photos: the frames reach the laptop 10-15 s late
+PHOTO_HOLD_S = 2.0  # run: the arms then hold the pose this much longer, on top of --pause
 PHOTO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "demo", "detections"))
 INSPECT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspect_box.py")
-INSPECT_TIMEOUT_S = 100.0  # for its result, after the last pose: the Roboflow workflow's 3 tries of 30 s at most
+INSPECT_TIMEOUT_S = 100.0  # for its result: the Roboflow workflow's 3 tries of 30 s at most
 FRESH_S = 0.5  # older puppet positions are not saved
 DEFAULT_FILE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "demo", "waypoints",
                                              "current", "manipulator.json"))
@@ -68,13 +80,24 @@ def stamp_of(msg):
     return msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
 
 
-def photo_ready(frame, since_stamp, since_arrival):
-    """Whether this camera frame (msg, arrival) was taken once the arms had stopped. The camera's stamp and the arms'
-    (since_stamp) are both the ALOHA's clock; without stamps, by when it arrived here"""
-    msg, arrived = frame
-    if stamp_of(msg) > 0 and since_stamp > 0:
-        return stamp_of(msg) >= since_stamp + PHOTO_SETTLE_S
-    return arrived >= since_arrival + PHOTO_SETTLE_S + 1.0  # the Wi-Fi's delay, at worst about a second
+class Steady:
+    """Since when (by its joint states' stamps, the ALOHA's clock) an arm has kept still: fed every joint state"""
+
+    def __init__(self):
+        self.anchor = None  # (joint0-5, stamp) where it last moved
+        self.last = 0.0  # the latest stamp
+
+    def update(self, msg):
+        joints, stamp = list(msg.position)[:GRIPPER], stamp_of(msg)
+        if self.anchor is None or any(abs(a - b) > STEADY_RAD for a, b in zip(joints, self.anchor[0])):
+            self.anchor = (joints, stamp)
+        self.last = stamp
+
+    def since(self):
+        """When it stopped, once it has kept still for STEADY_S; else None"""
+        if self.anchor is None or self.last - self.anchor[1] < STEADY_S:
+            return None
+        return self.anchor[1]
 
 
 def save(path, poses):
@@ -121,7 +144,7 @@ def teach(latest, path):
     print(f"{len(poses)} poses in {path}")
 
 
-def run(node, latest, path, speed, pause, photo_pose):
+def run(node, latest, steady, path, speed, pause, photo_pose, mode):
     with open(path) as f:
         poses = [{arm: [float(p) for p in pose[arm]] for arm in ARMS} for pose in json.load(f)["poses"]]
     if not poses:
@@ -129,6 +152,10 @@ def run(node, latest, path, speed, pause, photo_pose):
     photo_at = photo_pose or max(1, len(poses) - 1)  # the last but one: before the arms go home
     if not 1 <= photo_at <= len(poses):
         sys.exit(f"--photo-pose {photo_pose}: {path} has poses 1 to {len(poses)}")
+    if mode == "home" and photo_at == len(poses):
+        sys.exit(f"--photo-pose {photo_at} is the last pose in {path}: there is no pose after it to go home through")
+    # The poses this mode drives through, numbered as in the file
+    first, last = {"run": (1, len(poses)), "inspect": (1, photo_at), "home": (photo_at + 1, len(poses))}[mode]
     wait_for(latest, [f"/puppet/joint_{arm}" for arm in ARMS])
     time.sleep(1.0)  # long enough to hear the master arms, if they publish
     busy = [f"/master/joint_{arm}" for arm in ARMS if f"/master/joint_{arm}" in latest]
@@ -155,35 +182,77 @@ def run(node, latest, path, speed, pause, photo_pose):
         return max(abs(p - g) for arm in ARMS
                    for p, g in list(zip(latest[f"/puppet/joint_{arm}"][0].position, pose[arm]))[:GRIPPER])
 
-    def take_photos(pose):
-        """Both wrist cameras' first frames once the arms are at the pose, held meanwhile: the saved JPEGs"""
-        say("Taking photos with both wrist cameras")
-        since_stamp = min(stamp_of(latest[f"/puppet/joint_{arm}"][0]) for arm in ARMS)
-        since_arrival = time.monotonic()
-        photos = {}
-        while len(photos) < len(CAMERAS) and time.monotonic() < since_arrival + PHOTO_TIMEOUT_S:
-            for side, topic in CAMERAS.items():
-                if side not in photos and topic in latest and photo_ready(latest[topic], since_stamp, since_arrival):
-                    photos[side] = latest[topic][0]
+    def hold(pose, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
             send(pose)
-            time.sleep(1 / RATE)
+            time.sleep(1 / HOLD_RATE)
+
+    if mode == "home" and off(poses[-1]) <= TOLERANCE:
+        print(f"Done: the arms are home already, at pose {len(poses)}/{len(poses)}")
+        return
+
+    def arrived_at(pose):
+        """When both arms stopped at the pose, by their stamps: the ALOHA's clock (0 without stamps). Waits for it,
+        holding the pose, as long as the laptop needs to hear it"""
+        started = time.monotonic()
+        while time.monotonic() < started + ARRIVE_TIMEOUT_S:
+            since = [steady[arm].since() for arm in ARMS]
+            if None not in since:
+                if off(pose) <= TOLERANCE:
+                    return max(since)
+                if min(steady[arm].last - s for arm, s in zip(ARMS, since)) >= BLOCKED_S:  # stopped short of it
+                    print(f"  Still {off(pose):.2f} rad off after {time.monotonic() - started:.0f} s: the arms stopped "
+                          f"short of pose {photo_at}, the photos are of where they stopped (is start_ms_piper.launch "
+                          "running with mode:=1 auto_enable:=true?)")
+                    return max(since)
+            send(pose)
+            time.sleep(1 / HOLD_RATE)
+        # Still moving, as far as the laptop has heard: frames from the latest stamps on
+        print(f"  The arms have not kept still at pose {photo_at} in {ARRIVE_TIMEOUT_S:.0f} s: photos from now on")
+        return max(steady[arm].last for arm in ARMS)
+
+    def take_photos(pose):
+        """Both wrist cameras' first frames taken once the arms had stopped at the pose, which they hold meanwhile:
+        the saved JPEGs"""
+        say("Taking photos with both wrist cameras")
+        started = time.monotonic()
+        since = arrived_at(pose)
+        heard = time.monotonic()  # when the laptop knew the arms had stopped: the fallback without stamps
+        photos = {}
+        while len(photos) < len(CAMERAS) and time.monotonic() < started + PHOTO_TIMEOUT_S:
+            for side, topic in CAMERAS.items():
+                if side in photos or topic not in latest:
+                    continue
+                msg, arrival = latest[topic]
+                if since > 0 and stamp_of(msg) > 0:
+                    if stamp_of(msg) >= since + PHOTO_SETTLE_S:
+                        photos[side] = msg
+                elif arrival >= heard + PHOTO_SETTLE_S + 15.0:  # without stamps: past the Wi-Fi's delay, at worst
+                    photos[side] = msg
+            send(pose)
+            time.sleep(1 / HOLD_RATE)
         os.makedirs(PHOTO_DIR, exist_ok=True)
         stem = time.strftime("contents_%Y%m%d_%H%M%S")
-        saved = []
+        saved, taken = [], []
         for side, topic in CAMERAS.items():
             if side not in photos:
-                say(f"No photo: nothing from the {side} wrist camera ({topic}) in {PHOTO_TIMEOUT_S:.0f} s. "
-                    "Is robot/stream.launch running on the ALOHA?")
+                say(f"No photo: nothing from the {side} wrist camera ({topic}) taken at the pose, in "
+                    f"{PHOTO_TIMEOUT_S:.0f} s. Is robot/stream.launch running on the ALOHA?")
                 continue
             saved.append(os.path.join(PHOTO_DIR, f"{stem}_{side}.jpg"))
             with open(saved[-1], "wb") as f:
                 f.write(bytes(photos[side].data))
-        print(f"  Photos in {time.monotonic() - since_arrival:.1f} s: {', '.join(saved) or 'none'}")
+            if since > 0 and stamp_of(photos[side]) > 0:
+                taken.append(f"{side} {stamp_of(photos[side]) - since:.1f} s")
+        print(f"  Photos in {time.monotonic() - started:.1f} s: {', '.join(saved) or 'none'}"
+              + (f" (taken after the arms stopped: {', '.join(taken)})" if taken else ""), flush=True)
         return saved
 
     inspect = None
-    for i, pose in enumerate(poses, 1):
-        print(f"Pose {i}/{len(poses)}")
+    for i in range(first, last + 1):
+        pose = poses[i - 1]
+        print(f"Pose {i}/{len(poses)}", flush=True)
         duration = 1.5 * max(abs(g - s) / (GRIPPER_SPEED if j == GRIPPER else speed)
                              for arm in ARMS for j, (s, g) in enumerate(zip(current[arm], pose[arm])))
         steps = max(1, math.ceil(duration * RATE))
@@ -197,35 +266,39 @@ def run(node, latest, path, speed, pause, photo_pose):
         while off(pose) > TOLERANCE and time.monotonic() < end:
             send(pose)
             time.sleep(1 / RATE)
-        if off(pose) > TOLERANCE:
+        if off(pose) > TOLERANCE and i != photo_at:  # the inspection pose waits longer, in take_photos
             print(f"  Still {off(pose):.2f} rad off after {SETTLE_S:.0f} s: is start_ms_piper.launch running with "
                   "mode:=1 auto_enable:=true?")
+        current = pose
         if i == photo_at:
             photos = take_photos(pose)
-            if photos:  # the tools in them, found while the arms go on
+            if photos:  # the objects in them, found while the arms hold the pose (inspect) or go on (run)
                 inspect = subprocess.Popen([sys.executable, INSPECT, *photos])
-        end = time.monotonic() + pause + (PHOTO_HOLD_S if i == photo_at else 0.0)
-        while time.monotonic() < end:
-            send(pose)
-            time.sleep(1 / RATE)
-        current = pose
+            if mode == "inspect":
+                break
+        hold(pose, pause + (PHOTO_HOLD_S if i == photo_at else 0.0))
     if inspect is not None:
         try:
             inspect.wait(INSPECT_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             inspect.kill()
             print(f"  inspect_box.py stopped: no result after {INSPECT_TIMEOUT_S:.0f} s")
-    print(f"Done: the arms stay at pose {len(poses)}")
+    if mode == "inspect":
+        print(f"Holding: the arms stay at pose {photo_at}/{len(poses)}, the inspection pose, until they are sent home",
+              flush=True)
+    else:
+        print(f"Done: the arms stay at pose {last}/{len(poses)}", flush=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("teach", "run"))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("mode", choices=("teach", "run", "inspect", "home"))
     parser.add_argument("file", nargs="?", default=DEFAULT_FILE, help="poses file (default: %(default)s)")
-    parser.add_argument("--speed", type=float, default=0.5, help="run: fastest a joint moves, rad/s (default: %(default)s)")
-    parser.add_argument("--pause", type=float, default=1.0, help="run: seconds at each pose (default: %(default)s)")
+    parser.add_argument("--speed", type=float, default=0.5, help="fastest a joint moves, rad/s (default: %(default)s)")
+    parser.add_argument("--pause", type=float, default=1.0, help="seconds at each pose (default: %(default)s)")
     parser.add_argument("--photo-pose", type=int, default=0,
-                        help="run: the pose where the wrist cameras photograph the box (default: the last but one)")
+                        help="the inspection pose, where the wrist cameras photograph the box (default: the last but "
+                             "one); home goes on from the pose after it")
     args = parser.parse_args()
     if args.speed <= 0:
         parser.error("--speed must be above 0")
@@ -233,11 +306,21 @@ def main():
     rclpy.init()
     node = rclpy.create_node("aloha_manipulator")
     latest = {}  # topic -> (latest message, when it arrived)
-    topics = [f"/puppet/joint_{arm}" for arm in ARMS] + [f"/master/joint_{arm}" for arm in ARMS if args.mode == "run"]
-    for topic in topics:
-        node.create_subscription(JointState, topic,
-                                 lambda msg, topic=topic: latest.update({topic: (msg, time.monotonic())}), 1)
-    if args.mode == "run":  # listening from the start, so the photos are taken the moment the arms are there
+    steady = {arm: Steady() for arm in ARMS}
+    driving = args.mode != "teach"
+
+    def on_puppet(msg, topic, arm):
+        latest[topic] = (msg, time.monotonic())
+        steady[arm].update(msg)
+
+    for arm in ARMS:
+        topic = f"/puppet/joint_{arm}"
+        node.create_subscription(JointState, topic, lambda msg, topic=topic, arm=arm: on_puppet(msg, topic, arm), 100)
+        if driving:
+            node.create_subscription(JointState, f"/master/joint_{arm}",
+                                     lambda msg, topic=f"/master/joint_{arm}": latest.update(
+                                         {topic: (msg, time.monotonic())}), 1)
+    if driving:  # listening from the start, so the photos are taken the moment the arms are there
         for topic in CAMERAS.values():
             node.create_subscription(CompressedImage, topic,
                                      lambda msg, topic=topic: latest.update({topic: (msg, time.monotonic())}), 1)
@@ -246,7 +329,7 @@ def main():
         if args.mode == "teach":
             teach(latest, args.file)
         else:
-            run(node, latest, args.file, args.speed, args.pause, args.photo_pose)
+            run(node, latest, steady, args.file, args.speed, args.pause, args.photo_pose, args.mode)
     except KeyboardInterrupt:
         print("\nStopped: the arms stay where they are")
         sys.exit(130)

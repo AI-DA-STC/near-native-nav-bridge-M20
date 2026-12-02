@@ -39,7 +39,7 @@ describe('the ALOHA’s own map', () => {
     const wp = (x: number, y: number, yaw = 0) => ({ x, y, yaw })
     const plan = {
       id: 'p',
-      phases: { patrol: { '741': [wp(1, 1)] }, formation: null, sweep: null, cordon: null, aloha: { aloha: [wp(0, 0), wp(2, 1), wp(3, 4, Math.PI / 2)] } },
+      phases: { patrol: { '741': [wp(1, 1)] }, formation: null, sweep: null, cordon: null, aloha: { aloha: [wp(0, 0), wp(2, 1), wp(3, 4, Math.PI / 2)] }, aloha_cordon: null },
     }
     const site = alohaSiteOf(plan, { url: '/api/mission/aloha-map.png?v=1', x: -10, y: -10, w: 30, h: 25 })
     expect(site.routes.aloha).toEqual({ start: [0, 0], path: [[0, 0], [2, 1], [3, 4]], dock: { x: 3, y: 4, yaw: 90 } })

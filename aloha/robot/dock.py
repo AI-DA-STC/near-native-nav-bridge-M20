@@ -4,7 +4,7 @@ move_base stops anywhere within 25 cm and 0.1 rad of its goal (DWAPlannerROS xy/
 taught arm poses. After it, send_goal.py --dock sends the same pose on /aloha/dock/goal (PoseStamped in map, through
 aloha/bridge.sh) and this drives base_link onto it: it refreshes AMCL (request_nomotion_update), spins in place to the
 goal heading, crabs (parallel mode, wheels up to 90 deg) straight onto the goal position, and checks again, until within
-xy_tol and yaw_tol, or for 3 corrections at most. /aloha/dock/result answers ACTIVE, then SUCCEEDED or ABORTED with the
+xy_tol and yaw_tol, or for 1 correction at most. /aloha/dock/result answers ACTIVE, then SUCCEEDED or ABORTED with the
 error left. Ctrl+C stops the base. Tolerances and speeds are private params, e.g. python3 dock.py _v_min:=0.03"""
 
 import math
@@ -21,7 +21,7 @@ from std_srvs.srv import Empty
 RATE = 20  # Hz: commands to the base
 SETTLE_S = 0.8  # after stopping, for the base to stop and the laser odometry (10 Hz) to catch up
 STALL_S = 3.0  # no progress for this long: the base is not moving (blocked, or under its deadband)
-ATTEMPTS = 3  # corrections (AMCL refresh, spin, crab, spin) at most, then it stops where it is
+ATTEMPTS = 1  # corrections (AMCL refresh, spin, crab, spin) at most, then it stops where it is
 HYST = 0.17  # rad: past 90 deg by this, crabbing switches between driving forward and backward
 
 

@@ -19,7 +19,7 @@ function setupFacts(flow: Partial<SetupSnapshot['flow']> = {}): SetupSnapshot {
     flow: { setupConfirmedAt: 1, plan: { id: '2026-10-07_15-59-41', confirmedAt: 2 }, unlocked: false, ...flow },
     plans: [],
     session: null,
-    participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [] },
+    participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [], aloha_cordon: [] },
   }
 }
 

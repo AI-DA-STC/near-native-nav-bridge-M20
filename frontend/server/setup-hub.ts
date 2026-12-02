@@ -30,7 +30,7 @@ import { ALOHA, DEFAULT_LOGIN, README, ROBOT_ID_PATTERN, USER_PATTERN } from './
 import { RobotStore, type StoredRobot } from './robot-store.ts'
 import { masterSystemState } from './ros1-master.ts'
 import { domainTopics, goalListeners, odomPublishers, topicRate, watchAlohaInitialPose, watchAmclPose, watchInitialPose, watchOdom } from './ros-checks.ts'
-import { PHASES, PHASE_RULES, PHASE_TITLE, RoutePlans, participantsOf, planName, type Lobby } from './route-plans.ts'
+import { ALOHA_PHASES, PHASES, PHASE_RULES, PHASE_TITLE, RoutePlans, participantsOf, planName, type Lobby } from './route-plans.ts'
 import { MissionHub } from './mission-hub.ts'
 import { RouteRecorder } from './route-recorder.ts'
 import { RvizWindow, writeRoutesRviz } from './routes-rviz.ts'
@@ -138,7 +138,7 @@ export class SetupHub {
         const rel = relative(this.packageRoot, folder)
         return rel.startsWith('..') || isAbsolute(rel) ? folder : rel
       },
-      watchPose: (robot, phase, onPose) => (phase === 'aloha' ? watchAmclPose(this.packageRoot, onPose) : watchOdom(robot, this.packageRoot, onPose)),
+      watchPose: (robot, phase, onPose) => (ALOHA_PHASES.includes(phase) ? watchAmclPose(this.packageRoot, onPose) : watchOdom(robot, this.packageRoot, onPose)),
       onChange: () => this.changed(),
       onSaved: (plan, recording) => this.plans.noteRecorded(plan, recording),
     })
@@ -568,13 +568,13 @@ export class SetupHub {
     const robot = this.robots.get(robotId)
     if (!robot) throw new Error(`${robotId} is not added in Setup`)
     if (!this.lobby().participants[phase].includes(robotId)) throw new Error(`${robotId} takes no part in ${PHASE_TITLE[phase]}`)
-    if (phase === 'aloha' && robotId !== ALOHA_ROUTE_ID) throw new Error(`record_waypoints.sh records the ALOHA as ${ALOHA_ROUTE_ID}: add it with that ID`)
+    if (ALOHA_PHASES.includes(phase) && robotId !== ALOHA_ROUTE_ID) throw new Error(`record_waypoints.sh records the ALOHA as ${ALOHA_ROUTE_ID}: add it with that ID`)
     if (append && PHASE_RULES[phase].max === 1) throw new Error(`The ${phase} takes one waypoint per robot: nothing to add to`)
     const what = robot.stored.kind === 'aloha' ? 'bridge' : 'relay'
     if (robot.relay.state !== 'running' && robot.relay.state !== 'kept') throw new Error(`${robotId}’s ${what} is not running: set it up first`)
     if (this.recorder.busy) throw new Error(`Recording ${this.recorder.facts!.robot}’s ${this.recorder.facts!.phase}: save or cancel it first`)
     // Its RViz first, to watch the waypoints on the map: a recording goes on without it, and Open RViz again retries
-    await this.rviz[phase === 'aloha' ? 'aloha' : 'dogs'].open().catch((error: unknown) => console.warn(`[routes] ${String(error)}`))
+    await this.rviz[ALOHA_PHASES.includes(phase) ? 'aloha' : 'dogs'].open().catch((error: unknown) => console.warn(`[routes] ${String(error)}`))
     await this.recorder.start(this.routeSession.plan, phase, robotId, append)
   }
 

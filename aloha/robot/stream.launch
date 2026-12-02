@@ -1,14 +1,24 @@
-<!-- Run on the Aloha after the cameras are up: roslaunch stream.launch [fps:=3] [fps_f:=1] [jpeg_quality:=50]
-     Throttles each camera's JPEG color stream to /camera_X/color/image_throttled/compressed for aloha/bridge.sh,
-     since only a throttle on the robot saves link bandwidth. bridge.sh bridges only the wrist cameras (the Command
-     Center's feeds and manipulator.py's photos of the box), at fps; the centre camera's (camera_f, fps_f) stays on the
-     robot. jpeg_quality changes the
+<!-- Run on the Aloha after the cameras are up: roslaunch stream.launch [fps:=1] [fps_f:=1] [jpeg_quality:=50]
+     [scan_hz:=2] [joints_hz:=1000]
+     Throttles what aloha/bridge.sh takes over the Wi-Fi, since only a throttle on the robot saves link bandwidth: each
+     camera's JPEG color stream to /camera_X/color/image_throttled/compressed (bridge.sh bridges only the wrist
+     cameras, at fps; the centre camera's, camera_f at fps_f, stays on the robot), /scan (10 Hz) to /scan_throttled and
+     the arms' /puppet/joint_left and _right to /puppet/joint_X_throttled (joints_hz 1000 passes all 200 Hz), which
+     bridge.sh bridges as /scan and /puppet/joint_X. jpeg_quality changes the
      robot's /camera_X/color/image_raw/compressed for every subscriber; raw images on the robot are untouched. -->
 <launch>
-  <arg name="fps" default="3"/>
+  <arg name="fps" default="1"/>
   <arg name="fps_f" default="1"/>
   <arg name="jpeg_quality" default="50"/>
   <arg name="cameras" default="f l r"/>
+  <arg name="scan_hz" default="2"/>
+  <arg name="joints_hz" default="1000"/>
+
+  <node pkg="topic_tools" type="throttle" name="throttle_scan" args="messages /scan $(arg scan_hz) /scan_throttled"/>
+  <node pkg="topic_tools" type="throttle" name="throttle_joint_left"
+        args="messages /puppet/joint_left $(arg joints_hz) /puppet/joint_left_throttled"/>
+  <node pkg="topic_tools" type="throttle" name="throttle_joint_right"
+        args="messages /puppet/joint_right $(arg joints_hz) /puppet/joint_right_throttled"/>
 
   <node pkg="topic_tools" type="throttle" name="throttle_camera_f" if="$(eval 'f' in cameras.split())"
         args="messages /camera_f/color/image_raw/compressed $(arg fps_f) /camera_f/color/image_throttled/compressed"/>

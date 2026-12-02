@@ -9,7 +9,7 @@ topics:
   - {topic: /move_base_simple/goal, type: geometry_msgs/msg/PoseStamped, queue_size: 10}
   - {topic: /move_base/cancel, type: actionlib_msgs/msg/GoalID, queue_size: 10}
   - {topic: /move_base/status, type: actionlib_msgs/msg/GoalStatusArray, queue_size: 10}
-  # Piper arms (start_ms_piper.launch), 200 Hz each: only the joints, which manipulator.py reads (puppet) and commands
+  # Piper arms (start_ms_piper.launch): only the joints, which manipulator.py reads (puppet, 200 Hz) and commands
   # (master). The end poses and arm status stay on the robot, as do move_base's plans: the ALOHA's Wi-Fi is its weakest
   # link, and the bridge's traffic is what slows it
   - {topic: /master/joint_left, type: sensor_msgs/msg/JointState, queue_size: 10}

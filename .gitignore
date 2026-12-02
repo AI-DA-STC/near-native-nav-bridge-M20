@@ -3,3 +3,6 @@ build/
 install/
 demo/detections/
 .env
+
+# Where the ALOHA set off from, saved by aloha/run_aloha.sh inspect: runtime state, not part of a plan
+demo/waypoints/aloha_home.json

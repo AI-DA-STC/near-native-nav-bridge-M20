@@ -1,7 +1,7 @@
 import type { PlanRoutes, PlanSummary, RouteSessionFacts, SetupSnapshot, WaypointFact } from '@/shared/api'
 import { cssVars, cx } from '@/shared/lib'
 import { Panel } from '@/shared/ui/Panel'
-import { PHASE_INFO, robotName, rvizColor, rvizOf, type Choice } from '../model/plans'
+import { PHASE_INFO, isAlohaPhase, robotName, rvizColor, rvizOf, type Choice } from '../model/plans'
 import './PhaseWaypoints.css'
 
 export interface PhaseWaypointsProps {
@@ -103,7 +103,7 @@ export function PhaseWaypoints({ snapshot, session, plan, routes, chosen }: Phas
               <p className="cc-phasewps__pose">
                 {pose
                   ? `Now at x ${pose.x.toFixed(2)} · y ${pose.y.toFixed(2)} · ${Math.round(pose.yaw)}°`
-                  : `No pose yet from ${phase === 'aloha' ? '/amcl_pose' : `/ODOM_relayed_${row.robot}`}`}
+                  : `No pose yet from ${isAlohaPhase(phase) ? '/amcl_pose' : `/ODOM_relayed_${row.robot}`}`}
               </p>
             ) : null}
           </li>

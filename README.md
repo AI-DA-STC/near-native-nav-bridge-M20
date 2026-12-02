@@ -270,7 +270,7 @@ must therefore end near the box. To try it alone, with the fleet's exports: `pyt
 ## The cameras the Command Center shows
 
 Only the ALOHA's two wrist cameras: `/camera_l/color/image_throttled/compressed` and `/camera_r/…` come over its bridge
-(ROS_DOMAIN_ID=1), throttled on the robot by `aloha/robot/stream.launch` to `fps` (3). They also photograph the box (Box
+(ROS_DOMAIN_ID=1), throttled on the robot by `aloha/robot/stream.launch` to `fps` (1). They also photograph the box (Box
 contents, below). The dogs' cameras stay on the dogs (robot side Step 3), and the ALOHA's centre camera (`camera_f`) on
 the ALOHA: over the shared Wi-Fi, they flooded it.
 

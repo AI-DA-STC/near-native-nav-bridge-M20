@@ -47,8 +47,15 @@ export function PlanList({ plans, selected, confirmed, onSelect }: PlanListProps
               </span>
               <span className="cc-plan__phases">
                 {PHASES.map((phase) => (
-                  <span key={phase} className="cc-plan__phase" title={plan.phases[phase].problem ?? `${PHASE_INFO[phase].title}: complete`}>
-                    <StatusMark status={plan.phases[phase].problem ? 'failed' : 'done'} size={13} />
+                  <span
+                    key={phase}
+                    className="cc-plan__phase"
+                    title={
+                      plan.phases[phase].problem ??
+                      `${PHASE_INFO[phase].title}: ${plan.phases[phase].order.length ? 'complete' : 'not recorded (only an ANOMALY verdict needs it)'}`
+                    }
+                  >
+                    <StatusMark status={plan.phases[phase].problem ? 'failed' : plan.phases[phase].order.length ? 'done' : 'pending'} size={13} />
                     {PHASE_INFO[phase].short}
                   </span>
                 ))}

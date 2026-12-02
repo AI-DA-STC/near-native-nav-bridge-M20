@@ -14,4 +14,11 @@ describe('missionCommand', () => {
       'stty -echo; WAYPOINTS=demo/waypoints/p1 DETECT=fixed FROM=inspect demo/run_demo.sh; echo "[MISSION] exit $?"; stty echo',
     )
   })
+  it('continues the return with the verdict given before: ANOMALY sends the ALOHA to its cordon position', () => {
+    expect(missionCommand('demo/run_demo.sh', 'demo/waypoints/p1', null, 'return', 'anomaly')).toBe(
+      'stty -echo; WAYPOINTS=demo/waypoints/p1 DETECT=fixed FROM=return VERDICT=anomaly demo/run_demo.sh; echo "[MISSION] exit $?"; stty echo',
+    )
+    // Only the return needs it
+    expect(missionCommand('demo/run_demo.sh', 'demo/waypoints/p1', null, 'verdict', 'anomaly')).not.toContain('VERDICT')
+  })
 })

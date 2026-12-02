@@ -50,6 +50,7 @@ const ROUTES: PlanRoutes = {
     sweep: { '741': [wp(1)], '738': [wp(5, 1), wp(6, 1)] },
     cordon: { '741': [wp(5)] },
     aloha: { aloha: [wp(4, -0.5)] },
+    aloha_cordon: null,
   },
 }
 
@@ -79,7 +80,7 @@ function snapshot(over: Partial<SetupSnapshot> = {}): SetupSnapshot {
     flow: { setupConfirmedAt: 1, plan: null, unlocked: false },
     plans: [plan(SESSION, { basedOn: BASE, leftOut: ['665'] }), plan(BASE, { current: true, problems: ['Sweep: 665 is in it but not added in Setup: run_demo.sh would wait for it'], phases: phases({ sweep: '665 is in it but not added in Setup: run_demo.sh would wait for it' }) })],
     session: null,
-    participants: { patrol: ['741', '738'], formation: ['741', '738'], sweep: ['741', '738'], cordon: ['741', '738'], aloha: ['aloha'] },
+    participants: { patrol: ['741', '738'], formation: ['741', '738'], sweep: ['741', '738'], cordon: ['741', '738'], aloha: ['aloha'], aloha_cordon: ['aloha'] },
     ...over,
   }
 }

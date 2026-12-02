@@ -44,7 +44,7 @@ function setUp(sessions: TerminalSessionFacts[]) {
     flow: { setupConfirmedAt: null, plan: null, unlocked: false },
     plans: [],
     session: null,
-    participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [] },
+    participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [], aloha_cordon: [] },
   }
   connectSetup({
     status: () => 'open',

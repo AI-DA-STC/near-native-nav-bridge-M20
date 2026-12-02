@@ -7,7 +7,7 @@ import { Panel } from '@/shared/ui/Panel'
 import { RobotTag } from '@/shared/ui/RobotTag'
 import { StatusMark } from '@/shared/ui/StatusMark'
 import { discardSession, finishSession, openRviz, recordKey, recordStart } from '../api/route-commands'
-import { PHASES, PHASE_INFO, canSave, lobbyColumns, planWhen, recordBlocked, robotName, rvizOf, type Choice } from '../model/plans'
+import { PHASES, PHASE_INFO, canSave, lobbyColumns, planWhen, recordBlocked, recordingName, robotName, rvizOf, type Choice } from '../model/plans'
 import './SessionPanel.css'
 
 export interface SessionPanelProps {
@@ -205,7 +205,7 @@ function Recorder({ chosen, recording, rviz, before, busy, onStart, onKey, onOpe
     return (
       <section className="cc-recorder" aria-label="Recorder">
         <h3 className="cc-recorder__title">
-          Record {chosen.phase === 'aloha' ? 'the ALOHA’s route to the box' : `${chosen.robot} · ${info.title}`}
+          Record {recordingName(chosen.phase, chosen.robot)}
         </h3>
         <p className="cc-recorder__lead">{info.needs}.</p>
         {!info.single && has ? (
@@ -233,7 +233,7 @@ function Recorder({ chosen, recording, rviz, before, busy, onStart, onKey, onOpe
       <section className={cx('cc-recorder', 'is-over')} aria-label="Recorder">
         <p className={cx('cc-recorder__result', recording.state === 'saved' ? 'cc-tone--ok' : recording.state === 'failed' ? 'cc-tone--fault' : 'cc-tone--muted')}>
           {recording.state === 'saved' ? 'Saved' : recording.state === 'failed' ? 'Could not record' : 'Not saved'} ·{' '}
-          {recording.phase === 'aloha' ? PHASE_INFO.aloha.title : `${recording.robot} · ${PHASE_INFO[recording.phase].title}`}
+          {recordingName(recording.phase, recording.robot)}
           {recording.message ? `: ${recording.message.text}` : ''}
         </p>
       </section>
@@ -248,7 +248,7 @@ function Recorder({ chosen, recording, rviz, before, busy, onStart, onKey, onOpe
   return (
     <section className="cc-recorder is-live" aria-label="Recorder">
       <h3 className="cc-recorder__title">
-        Recording {running.phase === 'aloha' ? 'the ALOHA’s route to the box' : `${running.robot} · ${info.title}`}
+        Recording {recordingName(running.phase, running.robot)}
         {running.append ? ` after its ${has} waypoint${has === 1 ? '' : 's'}` : ''}
       </h3>
       <p className="cc-recorder__lead">

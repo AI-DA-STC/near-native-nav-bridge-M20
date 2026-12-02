@@ -257,6 +257,9 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
         read.verdict = { value: d[1] === 'ANOMALY' ? 'anomaly' : 'clear', at }
         read.awaiting = null
         event(at, 'OPERATOR', `Verdict: ${d[1]}`)
+      } else if (/^No aloha_cordon\.json/.test(said)) {
+        // Only an ANOMALY verdict needs it: the mission goes on without
+        warn('aloha-cordon', at, 'ALOHA: no cordon position in this plan: after an ANOMALY verdict it stays at the box', 'record it on Routes', 'aloha')
       } else {
         const p = active()
         if (p) phase(p).detail = said
@@ -283,6 +286,12 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
     if ((m = /^Pose (\d+)\/(\d+)$/.exec(text))) {
       read.arms = { pose: Number(m[1]), of: Number(m[2]), state: 'moving', holdEndsAt: null }
       event(at, 'ALOHA', `Arms to pose ${m[1]}/${m[2]}`)
+      continue
+    }
+    if ((m = /^Holding: the arms stay at pose (\d+)\/(\d+)/.exec(text))) {
+      // manipulator.py inspect: until the verdict sends them home
+      read.arms = { pose: Number(m[1]), of: Number(m[2]), state: 'holding', holdEndsAt: null }
+      event(at, 'ALOHA', 'Arms hold the inspection pose for the verdict')
       continue
     }
     if (/^Done: the arms/.test(text)) {
@@ -369,11 +378,13 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
     if ((m = /^Robot (\S+) stopped at/.exec(said))) Object.assign(route(m[1], at), { state: 'stopped', target: null })
   }
 
+  /** The ALOHA's route: to the box until the verdict; then back to its home base (CLEAR) or to its cordon position */
   function aloha(at: number): RouteFacts {
+    const kind: RouteFacts['kind'] = routePhase === 'return' ? (read.verdict?.value === 'anomaly' ? 'cordon' : 'return') : 'aloha'
     const current = read.routes.aloha
-    if (current?.kind === 'aloha') return current
-    const total = ctx.waypoints('aloha', 'aloha')
-    const fresh: RouteFacts = { kind: 'aloha', total, reached: 0, target: total ? 1 : null, lap: null, state: 'driving', goal: null, distanceRemaining: null, legLength: null, last: null }
+    if (current?.kind === kind) return current
+    const total = ctx.waypoints(kind, 'aloha')
+    const fresh: RouteFacts = { kind, total, reached: 0, target: total ? 1 : null, lap: null, state: 'driving', goal: null, distanceRemaining: null, legLength: null, last: null }
     void at
     read.routes.aloha = fresh
     return fresh
@@ -388,12 +399,27 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
     }
     read.navWaiting = false
     unwarn('aloha-nav')
-    if ((m = /^Robot \S+ → WP (\d+)\/(\d+)/.exec(said))) {
-      Object.assign(aloha(at), { target: Number(m[1]), total: Number(m[2]), state: 'driving' })
-      event(at, 'ALOHA', `To WP ${m[1]}/${m[2]}`)
-    } else if ((m = /^Robot \S+ WP (\d+)\/(\d+) SUCCEEDED/.exec(said))) {
+    if ((m = /^Robot \S+ home base (saved|not saved): (.*)$/.exec(said))) {
+      // send_goal.py --home, as it sets off for the box: where the CLEAR verdict sends it back to
+      if (m[1] === 'saved') event(at, 'ALOHA', `Home base saved: ${m[2]}`)
+      else {
+        warn('aloha-home', at, `ALOHA home base not saved: ${m[2]}`, null, 'aloha')
+        event(at, 'WARN', `ALOHA home base not saved: ${m[2]}`)
+      }
+    } else if ((m = /^Robot \S+ stays at the box: (.*)$/.exec(said))) {
+      // run_aloha.sh return/cordon without a place to go: its arms are home all the same
+      warn('aloha-stays', at, `ALOHA stays at the box: ${m[1]}`, null, 'aloha')
+      event(at, 'WARN', `ALOHA stays at the box: ${m[1]}`)
+    } else if ((m = /^Robot \S+ → WP (\d+)\/(\d+)/.exec(said))) {
+      const facts = aloha(at)
+      Object.assign(facts, { target: Number(m[1]), total: Number(m[2]), state: 'driving' })
+      const to = facts.kind === 'return' ? 'its home base' : facts.kind === 'cordon' ? 'its cordon position' : `WP ${m[1]}/${m[2]}`
+      event(at, 'ALOHA', `To ${to}`)
+    } else if ((m = /^Robot \S+ WP (\d+)\/(\d+) SUCCEEDED(?: \((.*)\))?/.exec(said))) {
       const wp = Number(m[1])
       Object.assign(aloha(at), { reached: wp, last: { wp, outcome: 'succeeded', at } })
+      // Close enough: send_goal.py stopped move_base there rather than wait for its slow last turn
+      if (m[3]?.startsWith('close enough')) event(at, 'ALOHA', `WP ${m[1]}/${m[2]} reached, ${m[3]}`)
     } else if ((m = /^Robot \S+ WP (\d+)\/(\d+) not reached by move_base \(([^)]*)\)/.exec(said))) {
       // The dock pose, by the box: send_goal.py --dock has dock.py take it from where the base stands
       const wp = Number(m[1])
@@ -402,10 +428,10 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
     } else if (/^Robot \S+ docking onto/.test(said)) {
       read.docking = { attempt: 1, of: 1, state: 'active', reason: null }
       event(at, 'ALOHA', 'Docking onto the box')
-    } else if ((m = /^Robot \S+ docked: (.*?)(?:, after (\d+) correction)?/.exec(said))) {
-      const corrections = m[2] ? Number(m[2]) : 1
+    } else if ((m = /^Robot \S+ docked(?: in (\d+) s)?: (.*?)(?:, after (\d+) correction.*)?$/.exec(said))) {
+      const corrections = Math.max(1, m[3] ? Number(m[3]) : 1)
       read.docking = { attempt: corrections, of: corrections, state: 'docked', reason: null }
-      event(at, 'ALOHA', `Docked: ${m[1]}`)
+      event(at, 'ALOHA', `Docked${m[1] ? ` in ${m[1]} s` : ''}: ${m[2]}`)
     } else if (/^Robot \S+ finished its route/.test(said)) {
       const facts = aloha(at)
       Object.assign(facts, { state: 'finished', reached: facts.total, target: null })
@@ -452,11 +478,12 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
 
   function readInspect(said: string, at: number) {
     let m: RegExpExecArray | null
-    // manipulator.py at the last pose but one: "Taking photos with both wrist cameras" (inspect_box.py's own photo before)
+    // manipulator.py at the inspection pose: "Taking photos with both wrist cameras"
     if (/^Taking (?:a photo|photos)/.test(said)) {
       read.contents = { ...read.contents, state: 'capturing' }
-      // The photos (about 1 s), then manipulator.py's PHOTO_HOLD_S (2 s) and --pause (1 s)
-      read.arms = { ...read.arms, state: 'holding', holdEndsAt: at + 4000 }
+      // The arms hold the inspection pose until both photos are in (the frames reach the laptop 10 s and more late),
+      // then until the verdict
+      read.arms = { ...read.arms, state: 'holding', holdEndsAt: null }
       event(at, 'INSPECT', 'Photographing the box with both wrist cameras')
     } else if ((m = /^Box contents: (.*); image (.+)$/.exec(said))) {
       const objects =
@@ -467,7 +494,6 @@ export function readMission(lines: readonly OutputLine[], pending: string, ctx: 
               return { label: item.slice(0, cut), confidence: Number(item.slice(cut + 1)) || 0, box: null }
             })
       read.contents = { state: 'ready', photo: { url: ctx.imageUrl(m[2]), at, path: m[2] }, objects }
-      if (read.arms.state === 'holding') read.arms = { ...read.arms, state: 'moving', holdEndsAt: null }
       event(at, 'INSPECT', `Box contents: ${m[1]}`)
     } else {
       read.contents = { ...read.contents, state: 'failed' }

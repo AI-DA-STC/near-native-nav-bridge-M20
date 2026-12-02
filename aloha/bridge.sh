@@ -1,6 +1,7 @@
 #!/bin/bash
 # Bridge the Aloha's navigation, Piper arm joint and wrist camera topics (bridge.yaml) to ROS_DOMAIN_ID=1. The camera
-# images need robot/stream.launch running on the robot.
+# images, /scan and the arms' joints need robot/stream.launch running on the robot: it throttles them, and the bridge
+# takes /scan and /puppet/joint_X from its /scan_throttled and /puppet/joint_X_throttled.
 ROBOT_IP=${ROBOT_IP:-192.168.123.200}
 ALOHA_BRIDGE=${ALOHA_BRIDGE:-/opt/aloha_bridge}
 export ROS_DOMAIN_ID=1
@@ -60,4 +61,5 @@ else:
               "then restart bridge.sh\n")
 EOF
 
-ros2 run ros1_bridge parameter_bridge
+ros2 run ros1_bridge parameter_bridge /scan:=/scan_throttled /puppet/joint_left:=/puppet/joint_left_throttled \
+    /puppet/joint_right:=/puppet/joint_right_throttled

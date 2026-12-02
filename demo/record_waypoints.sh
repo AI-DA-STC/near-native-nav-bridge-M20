@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Records the search demo's waypoints by driving each robot with its remote: ENTER in fleet_management saves the
-# robot's current pose. Usage: demo/record_waypoints.sh [patrol] [formation] [sweep] [cordon] [aloha]  (default: the
-# dogs' four). aloha is the Aloha's route to the box (aloha.json; it docks onto the last waypoint), on aloha/bridge.sh's
-# ROS_DOMAIN_ID=1 with its pose from /amcl_pose.
+# robot's current pose. Usage: demo/record_waypoints.sh [patrol] [formation] [sweep] [cordon] [aloha] [aloha_cordon]
+# (default: the dogs' four). aloha is the Aloha's route to the box (aloha.json; it docks onto the last waypoint),
+# aloha_cordon its cordon position (aloha_cordon.json, one waypoint: where it waits after an ANOMALY verdict), both on
+# aloha/bridge.sh's ROS_DOMAIN_ID=1 with its pose from /amcl_pose. Its home base is not recorded: aloha/run_aloha.sh
+# saves where it sets off from.
 # Robot ids: R1, R2, R3 (default 741 665 738) and PATROL_ROBOTS (default all three); files go to WAYPOINTS
 # (default demo/waypoints/current, the plan in use: the Command Center's Routes records each session into a new dated
 # folder of demo/waypoints instead). ONLY="<ids>" records just those robots and keeps the others' waypoints in the file.
@@ -47,7 +49,11 @@ for phase; do
                        "$R1" "$R2" "$R3" ;;
         # The Aloha's map is not the dogs': no box
         aloha)     ROS_DOMAIN_ID=1 SHOW_BOX=false POSE_TOPIC=/amcl_pose record aloha multi-waypoint \
-                       "the Aloha's route to the box, ENTER at every waypoint; it docks onto the last one" aloha ;;
-        *)         echo "Unknown phase '$phase': patrol, formation, sweep, cordon or aloha" >&2; exit 1 ;;
+                       "the Aloha's route to the box, ENTER at every waypoint: the last but one straight in front of the box and facing it, then the dock pose, which it docks onto" aloha ;;
+        aloha_cordon)
+                   ROS_DOMAIN_ID=1 SHOW_BOX=false POSE_TOPIC=/amcl_pose record aloha_cordon single-waypoint \
+                       "the Aloha's cordon position, where it waits with the dogs after an ANOMALY verdict, ENTER once" \
+                       aloha ;;
+        *)         echo "Unknown phase '$phase': patrol, formation, sweep, cordon, aloha or aloha_cordon" >&2; exit 1 ;;
     esac
 done

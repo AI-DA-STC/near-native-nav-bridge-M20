@@ -4,10 +4,15 @@ import { FLEET, RVIZ_MARKER_COLORS, isRobotKey, type RobotKey } from '@/shared/c
 /* The mission plan's phases as demo/record_waypoints.sh records them, for the robots added in Setup, and what the Routes
  * screen says about a plan */
 
-export const PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon', 'aloha']
+export const PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon', 'aloha', 'aloha_cordon']
 
-/** The phases on the dogs' shared map; the ALOHA's route is on its own */
+/** The phases on the dogs' shared map; the ALOHA's are on its own */
 export const DOG_PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon']
+
+/** The ALOHA's phases: its route to the box, and its cordon position */
+export const ALOHA_PHASES: readonly RoutePhase[] = ['aloha', 'aloha_cordon']
+
+export const isAlohaPhase = (phase: RoutePhase): boolean => ALOHA_PHASES.includes(phase)
 
 export interface PhaseInfo {
   title: string
@@ -22,6 +27,10 @@ export interface PhaseInfo {
   min: number
   /** single-waypoint: exactly one per robot, so nothing to add to */
   single: boolean
+  /** A plan can do without it (only an ANOMALY verdict needs it) */
+  optional?: boolean
+  /** The ALOHA's phases: what it records, in a sentence */
+  what?: string
 }
 
 export const PHASE_INFO: Readonly<Record<RoutePhase, PhaseInfo>> = {
@@ -66,9 +75,21 @@ export const PHASE_INFO: Readonly<Record<RoutePhase, PhaseInfo>> = {
     short: 'ALOHA',
     letter: 'A',
     mode: 'multi-waypoint',
-    needs: 'Its route to the box, waypoints in order; it docks onto the last one, next to the box',
+    needs: 'Its route to the box, waypoints in order: the last but one straight in front of the box and facing it, then the last one, where it docks next to the box',
     min: 1,
     single: false,
+    what: 'the ALOHA’s route to the box',
+  },
+  aloha_cordon: {
+    title: 'ALOHA to its cordon position',
+    short: 'ALOHA cordon',
+    letter: 'AC',
+    mode: 'single-waypoint',
+    needs: 'Where it waits with the dogs after an ANOMALY verdict, its arms home; without it, it stays at the box',
+    min: 1,
+    single: true,
+    optional: true,
+    what: 'the ALOHA’s cordon position',
   },
 }
 
@@ -80,7 +101,12 @@ export interface Choice {
 
 /** The RViz a phase is recorded in: the dogs' on their shared map, the ALOHA's on its own */
 export function rvizOf(phase: RoutePhase): RvizWhich {
-  return phase === 'aloha' ? 'aloha' : 'dogs'
+  return isAlohaPhase(phase) ? 'aloha' : 'dogs'
+}
+
+/** What a recording records, in a sentence: the ALOHA's phases by what they are, a dog's by robot and phase */
+export function recordingName(phase: RoutePhase, robot: string): string {
+  return PHASE_INFO[phase].what ?? `${robot} · ${PHASE_INFO[phase].title}`
 }
 
 /** A robot in a sentence: the ALOHA by name (aloha.json and RViz's labels call it aloha), a dog by its ID */
@@ -124,7 +150,7 @@ export function selectedPlan(plans: readonly PlanSummary[], picked: string | nul
 export function recordedLine(plan: PlanSummary): string | null {
   if (!plan.recorded.length) return null
   return plan.recorded
-    .map((r) => `${r.phase === 'aloha' ? 'the ALOHA’s route' : `${PHASE_INFO[r.phase].short.toLowerCase()} · ${r.robot}`}${r.append ? ` (+${r.waypoints})` : ''}`)
+    .map((r) => `${PHASE_INFO[r.phase].what ?? `${PHASE_INFO[r.phase].short.toLowerCase()} · ${r.robot}`}${r.append ? ` (+${r.waypoints})` : ''}`)
     .join(', ')
 }
 

@@ -57,6 +57,7 @@ describe('who takes part', () => {
       sweep: ['741', '665', '738'],
       cordon: ['741', '665', '738'],
       aloha: ['aloha'],
+      aloha_cordon: ['aloha'],
     })
     expect(lobbyOf('802', 'aloha').participants.cordon).toEqual(['802'])
   })
@@ -92,6 +93,10 @@ describe('the plans', () => {
     // A dog added after the plan was recorded has no route yet
     expect(phaseFacts('formation', routes(COMPLETE.formation), lobbyOf('741', '665', '738', '802'), false).problem).toBe('802 has no waypoint')
     expect(phaseFacts('aloha', routes({ aloha: [] }), ALL, false).problem).toBe('aloha has no waypoint')
+    // The ALOHA's cordon position is optional (only an ANOMALY verdict needs it), but one waypoint when recorded
+    expect(phaseFacts('aloha_cordon', null, ALL, true)).toEqual({ robots: {}, order: [], problem: null })
+    expect(phaseFacts('aloha_cordon', null, ALL, false).problem).toBe('aloha_cordon.json cannot be read')
+    expect(phaseFacts('aloha_cordon', routes({ aloha: [wp(1), wp(2)] }), ALL, false).problem).toBe('aloha has 2 waypoints; the aloha_cordon takes 1')
   })
 
   it('keep each phase’s robots in the file’s order, which JSON.parse would not', () => {

@@ -1,0 +1,15 @@
+{
+  "basedOn": "2026-11-23_18-00-41",
+  "startedAt": 1796028061911,
+  "finishedAt": 1796028114255,
+  "recorded": [
+    {
+      "phase": "aloha_cordon",
+      "robot": "aloha",
+      "append": false,
+      "waypoints": 1,
+      "at": 1796028104072
+    }
+  ],
+  "leftOut": []
+}

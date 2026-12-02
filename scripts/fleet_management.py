@@ -54,6 +54,7 @@ BOX_WIDTH_M  = float(_BOX["width"])
 
 # Just past the bridge's own 120 s timeout, so its thread for this waypoint has given up first.
 WP_TIMEOUT_S = 125.0
+ARRIVE_HOLD_S = 2.0
 # The bridge sends a goal on 1.3 s after it arrives, then checks it every 1 s: a sooner result is the previous goal's.
 STALE_RESULT_S = 1.8
 
@@ -192,6 +193,9 @@ class MultiWaypointFleet(Node):
         # --record from a PoseWithCovarianceStamped topic instead of /ODOM_relayed_<id>: the Aloha's /amcl_pose through
         # aloha/bridge.sh, latched there and only published when AMCL updates
         self.pose_topic = self.declare_parameter("pose_topic", "").value
+        # A robot within this of its waypoint for ARRIVE_HOLD_S has reached it, whatever its bridge says (0: off)
+        self.arrive_radius = self.declare_parameter("arrive_radius", 0.0).value
+        self.inside_since = {}
         self.robot_ids = robot_ids
         self.patrol = patrol
         self.min_wps = 3 if patrol else 1  # a patrol loops a closed shape, so it needs a polygon
@@ -427,6 +431,16 @@ class MultiWaypointFleet(Node):
             now = time.monotonic()
             for rid in [rid for rid in self.routes if now - self.sent_at[rid] > WP_TIMEOUT_S]:
                 self._advance(rid, "TIMEOUT")
+            for rid in list(self.routes):
+                if self.arrive_radius <= 0 or rid not in self.odom or now - self.sent_at[rid] < STALE_RESULT_S:
+                    self.inside_since.pop(rid, None)
+                    continue
+                goal, p = self.routes[rid][self.next_wp[rid]].pose.position, self.odom[rid].position
+                if math.hypot(goal.x - p.x, goal.y - p.y) > self.arrive_radius:
+                    self.inside_since.pop(rid, None)
+                elif now - self.inside_since.setdefault(rid, now) >= ARRIVE_HOLD_S:
+                    self.inside_since.pop(rid, None)
+                    self._advance(rid, f"ARRIVED (within {self.arrive_radius:.2f} m)")
         self._publish_markers()
 
     # Caller holds the lock. Sends the robot's next waypoint (a patrol wraps from the last back

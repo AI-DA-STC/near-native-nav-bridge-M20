@@ -36,11 +36,13 @@ const TASKS: Record<RobotKey, Record<PhaseId, string>> = {
   r1: dogTasks(1),
   r2: dogTasks(2),
   r3: dogTasks(3),
-  aloha: { ready: 'Ready', patrol: 'Standby', formation: 'Standby', approval: 'Standby', sweep: 'Standby', cordon: 'Waits for cordon', inspect: 'Drive · dock · lid · scan', verdict: 'Hold', return: 'Dock' },
+  aloha: { ready: 'Ready', patrol: 'Standby', formation: 'Standby', approval: 'Standby', sweep: 'Standby', cordon: 'Waits for cordon', inspect: 'Drive · dock · scan', verdict: 'Hold arms over box', return: 'Arms home · stays at box' },
 }
 
-/** Once it is found: the robot that found it stays locked on to it, the others cordon it off */
+/** Once it is found: the robot that found it stays locked on to it, the others cordon it off. After an ANOMALY verdict
+ * the dogs hold the cordon and the ALOHA joins it */
 function taskOf(snap: MissionSnapshot, robot: RobotKey, id: PhaseId): string {
+  if (id === 'return' && snap.verdict?.value === 'anomaly') return robot === 'aloha' ? 'Arms home · to cordon' : 'Hold cordon'
   const by = snap.detection?.by
   if (!by || robot === 'aloha') return TASKS[robot][id]
   if (robot === by) return id === 'sweep' ? `${TASKS[robot].sweep} · found it` : id === 'cordon' || id === 'inspect' ? 'Locked on item' : TASKS[robot][id]
@@ -79,9 +81,17 @@ export function taskLanesOf(snap: MissionSnapshot): Lane[] {
             ? null
             : robot === 'aloha'
               ? id === 'inspect'
-                ? (routeProgress(facts.route) + snap.robots.aloha.arms.pose / snap.robots.aloha.arms.of) / 2
-                : null
-              : routeProgress(facts.route)
+                ? (routeProgress(facts.route) + (snap.robots.aloha.arms.state === 'holding' ? 1 : snap.robots.aloha.arms.pose / snap.robots.aloha.arms.of)) / 2
+                : id === 'return'
+                  ? facts.route?.kind === 'return' || facts.route?.kind === 'cordon'
+                    ? 0.5 + routeProgress(facts.route) / 2
+                    : snap.robots.aloha.arms.state === 'done'
+                      ? 0.5
+                      : 0
+                  : null
+              : id === 'return' && snap.verdict?.value === 'anomaly'
+                ? null
+                : routeProgress(facts.route)
         return [id, { text: facts.inMission ? taskOf(snap, robot, id) : '—', state, progress }]
       }),
     ) as Record<PhaseId, LaneCell>

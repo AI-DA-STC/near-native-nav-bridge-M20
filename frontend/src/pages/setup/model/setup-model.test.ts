@@ -52,7 +52,7 @@ const snapshot = (robots: RobotSetupFacts[]): SetupSnapshot => ({
   flow: { setupConfirmedAt: null, plan: null, unlocked: false },
   plans: [],
   session: null,
-  participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [] },
+  participants: { patrol: [], formation: [], sweep: [], cordon: [], aloha: [], aloha_cordon: [] },
 })
 
 describe('a robot’s seat in the lobby', () => {

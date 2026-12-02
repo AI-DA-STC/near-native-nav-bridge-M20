@@ -209,7 +209,7 @@ export class MissionHub {
     if (!plan) throw new Error('No plan in use: pick one on Routes')
     const r3 = [...this.roles()].find(([, key]) => key === 'r3')?.[0] ?? null
     if (!from) this.run.reset()
-    await this.run.start(this.folderForShell(plan), r3, from)
+    await this.run.start(this.folderForShell(plan), r3, from, from === 'return' ? (snap.verdict?.value ?? null) : null)
   }
 
   private estopTargets(): EStopTarget[] {
@@ -329,6 +329,17 @@ export class MissionHub {
     return this.deps.inputs().flow.plan?.id ?? this.deps.currentPlan()
   }
 
+  /** Where the ALOHA set off from, as aloha/run_aloha.sh saved it (demo/waypoints/aloha_home.json): its home base */
+  private alohaHome(): { x: number; y: number }[] {
+    try {
+      const home = JSON.parse(readFileSync(join(this.deps.packageRoot, 'demo', 'waypoints', 'aloha_home.json'), 'utf8')) as Record<string, unknown>
+      const route = Object.values(home)[0]
+      return Array.isArray(route) ? route.filter((w): w is { x: number; y: number } => typeof w?.x === 'number' && typeof w?.y === 'number') : []
+    } catch {
+      return []
+    }
+  }
+
   private routesOf(plan: string): PlanRoutes | null {
     const key = `${plan}:${Math.floor(Date.now() / 5000)}`
     if (this.routesCache.key !== key) {
@@ -419,7 +430,9 @@ export class MissionHub {
     const plan = this.plan()
     const routes = plan ? this.routesOf(plan) : null
     const waypointsOf = (kind: RouteFacts['kind'], id: string): { x: number; y: number }[] => {
-      const file = kind === 'return' ? 'formation' : kind
+      // The ALOHA after the verdict: back to its home base (where it set off from, not in the plan) or to its cordon position
+      if (id === 'aloha' && kind === 'return') return this.alohaHome()
+      const file = id === 'aloha' && kind === 'cordon' ? 'aloha_cordon' : kind === 'return' ? 'formation' : kind
       return routes?.phases[file as keyof PlanRoutes['phases']]?.[id] ?? []
     }
     const run = this.run

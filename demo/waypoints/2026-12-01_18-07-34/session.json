@@ -1,0 +1,15 @@
+{
+  "basedOn": "2026-11-30_17-05-21",
+  "startedAt": 1796119654614,
+  "finishedAt": 1796119772107,
+  "recorded": [
+    {
+      "phase": "aloha",
+      "robot": "aloha",
+      "append": false,
+      "waypoints": 2,
+      "at": 1796119770339
+    }
+  ],
+  "leftOut": []
+}

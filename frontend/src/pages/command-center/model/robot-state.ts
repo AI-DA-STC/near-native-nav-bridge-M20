@@ -46,14 +46,22 @@ function dogState(key: DogKey, snap: MissionSnapshot): RobotState {
 function alohaState(snap: MissionSnapshot): RobotState {
   const { route, nav, docking, arms } = snap.robots.aloha
   if (nav === 'waiting') return { word: 'STANDBY', tone: 'warn', task: 'Waiting for move_base: is its bridge running?' }
-  if (arms.state === 'done') return { word: 'DONE', tone: 'ok', task: 'Arms done · photos taken' }
-  if (arms.pose > 0) {
+  // After the verdict, its arms home: back to its home base, or to its cordon position
+  if (route?.kind === 'return' || route?.kind === 'cordon') {
+    const where = route.kind === 'return' ? 'its home base' : 'its cordon position'
+    if (route.state === 'finished') return { word: route.kind === 'return' ? 'HOME BASE' : 'AT CORDON', tone: 'ok', task: `At ${where}` }
+    return { word: 'DRIVING', tone: 'ok', task: `To ${where}` }
+  }
+  if (arms.state === 'done') return { word: 'ARMS HOME', tone: 'ok', task: 'Arms home · photos taken' }
+  if (arms.state === 'holding') {
+    const photos = snap.contents.state === 'capturing'
     return {
-      word: `ARMS ${arms.pose}/${arms.of}${arms.state === 'holding' ? ' · PHOTOS' : ''}`,
+      word: `ARMS ${arms.pose}/${arms.of} · ${photos ? 'PHOTOS' : 'HOLDING'}`,
       tone: 'ok',
-      task: arms.state === 'holding' ? 'Holding while the wrist cameras photograph the box' : `Arms to pose ${arms.pose} of ${arms.of}`,
+      task: photos ? 'Holding while the wrist cameras photograph the box' : 'Holding the inspection pose until the verdict',
     }
   }
+  if (arms.pose > 0) return { word: `ARMS ${arms.pose}/${arms.of}`, tone: 'ok', task: `Arms to pose ${arms.pose} of ${arms.of}` }
   if (docking.state === 'docked') return { word: 'DOCKED', tone: 'ok', task: 'Docked at the box' }
   if (docking.state === 'active') {
     return { word: `DOCKING ${docking.attempt}/${docking.of}`, tone: 'ok', task: `Dock at the box · correction ${docking.attempt} of ${docking.of}` }

@@ -157,8 +157,9 @@ export interface TerminalSessionFacts {
 // ---------------------------------------------------------------------------------------------------------------------
 // Routes: the mission plan's waypoints, recorded with demo/record_waypoints.sh into dated folders of demo/waypoints
 
-/** The demo's phases, in run_demo.sh's order; aloha is the ALOHA's route to the box (aloha.json) */
-export type RoutePhase = 'patrol' | 'formation' | 'sweep' | 'cordon' | 'aloha'
+/** The demo's phases, in run_demo.sh's order; aloha is the ALOHA's route to the box (aloha.json), aloha_cordon its
+ * cordon position (aloha_cordon.json), where it waits after an ANOMALY verdict */
+export type RoutePhase = 'patrol' | 'formation' | 'sweep' | 'cordon' | 'aloha' | 'aloha_cordon'
 
 /** As the plan's JSON keeps it: metres in the map frame, yaw in radians */
 export interface WaypointFact {
@@ -172,7 +173,8 @@ export interface PlanPhaseFacts {
   robots: Record<string, number>
   /** The file's robots in its own order (an object's integer-like keys lose it): fleet_management.py colours by it */
   order: string[]
-  /** null: the phase is fine for the mission */
+  /** null: the phase is fine for the mission (an optional one, aloha_cordon, also when it is not recorded: order is
+   * then empty) */
   problem: string | null
 }
 

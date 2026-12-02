@@ -1,7 +1,7 @@
 import type { PlanRoutes, PlanSummary } from '@/shared/api'
 import { cssVars } from '@/shared/lib'
 import { Panel } from '@/shared/ui/Panel'
-import { DOG_PHASES, PHASE_INFO, planWhen } from '../model/plans'
+import { ALOHA_PHASES, DOG_PHASES, PHASE_INFO, planWhen } from '../model/plans'
 import { extentOf, robotColor } from '../model/preview'
 import { PhaseMap } from './PhaseMap'
 import './PlanPreview.css'
@@ -16,7 +16,7 @@ export interface PlanPreviewProps {
  * the ALOHA's route on its own (its map is not theirs). RViz shows them on the map while you record. */
 export function PlanPreview({ plan, routes, error }: PlanPreviewProps) {
   const dogs = extentOf(routes, DOG_PHASES, true)
-  const aloha = extentOf(routes, ['aloha'], false)
+  const aloha = extentOf(routes, ALOHA_PHASES, false)
   const robots = [...new Set(Object.values(routes?.phases ?? {}).flatMap((phase) => Object.keys(phase ?? {})))]
   return (
     <Panel
@@ -50,17 +50,20 @@ export function PlanPreview({ plan, routes, error }: PlanPreviewProps) {
               problem={routes ? plan.phases[phase].problem : null}
             />
           ))}
-          <PhaseMap
-            title={PHASE_INFO.aloha.title}
-            routes={routes?.phases.aloha ?? null}
-            extent={aloha}
-            closed={false}
-            box={false}
-            problem={routes ? plan.phases.aloha.problem : null}
-          />
+          {ALOHA_PHASES.map((phase) => (
+            <PhaseMap
+              key={phase}
+              title={PHASE_INFO[phase].title}
+              routes={routes?.phases[phase] ?? null}
+              extent={aloha}
+              closed={false}
+              box={false}
+              problem={routes ? plan.phases[phase].problem : null}
+            />
+          ))}
           <p className="cc-preview__foot">
             Sketches in map-frame metres, a grid line every metre, without the map: RViz shows them on it while you record. The ring is each robot’s
-            first waypoint; the tick, its heading. The ALOHA’s route is on its own map, not the dogs’.
+            first waypoint; the tick, its heading. The ALOHA’s route and cordon position are on its own map, not the dogs’.
           </p>
         </div>
       )}

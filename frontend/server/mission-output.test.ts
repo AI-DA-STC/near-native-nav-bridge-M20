@@ -133,6 +133,16 @@ describe('readMission: the ALOHA docks where move_base could not reach (send_goa
     expect(read.timeline.map((e) => e.text)).toContain('move_base could not reach WP 1/1 (aborted): docking from where it stands')
   })
 
+  it('reads dock.py’s result whether or not it says how long it took', () => {
+    const before = run(['[ALOHA] Robot aloha docked: 2.7 cm and 0.40 deg off, after 3 corrections (the most it makes)'])
+    expect(before.docking).toMatchObject({ state: 'docked', attempt: 3, of: 3 })
+    expect(before.timeline.map((e) => e.text)).toContain('Docked: 2.7 cm and 0.40 deg off')
+    const now = run(['[ALOHA] Robot aloha docked in 9 s: 2.7 cm and 0.44 deg off, after 1 correction(s)'])
+    expect(now.docking).toMatchObject({ state: 'docked', attempt: 1, of: 1 })
+    expect(now.timeline.map((e) => e.text)).toContain('Docked in 9 s: 2.7 cm and 0.44 deg off')
+    expect(now.failure).toBeNull()
+  })
+
   it('fails with dock.py’s reason when it stands too far off to dock', () => {
     const read = run(['[ALOHA] Robot aloha docking failed: 412.0 cm and 37.10 deg off: too far to dock, move_base did not get there'])
     expect(read.docking).toMatchObject({ state: 'failed', reason: 'docking failed: 412.0 cm and 37.10 deg off: too far to dock, move_base did not get there' })
@@ -148,9 +158,9 @@ describe('the ALOHA’s photos of the box', () => {
     '  Photos in 0.7 s: demo/detections/contents_20261124_070334_left.jpg, demo/detections/contents_20261124_070334_right.jpg',
   ]
 
-  it('holds the arms while both wrist cameras take their photos', () => {
+  it('holds the arms while both wrist cameras take their photos: as long as their frames take to arrive', () => {
     const read = readMission(linesOf(PHOTOS), '', ctx, 0)
-    expect(read.arms).toEqual({ pose: 4, of: 5, state: 'holding', holdEndsAt: 1001 + 4000 })
+    expect(read.arms).toEqual({ pose: 4, of: 5, state: 'holding', holdEndsAt: null })
     expect(read.contents.state).toBe('capturing')
   })
 
@@ -185,6 +195,104 @@ describe('the ALOHA’s photos of the box', () => {
     )
     expect(read.warnings.map((w) => w.text)).toEqual([expect.stringMatching(/^Contents photo: No photo: nothing from the left wrist camera/)])
     expect(read.contents).toMatchObject({ state: 'ready', objects: [] })
+  })
+})
+
+describe('the ALOHA’s inspection: it holds its arms over the box for the verdict, then goes home or to the cordon', () => {
+  const INSPECTION = [
+    '=== Aloha: drive to the box, dock and photograph its contents ===',
+    '=== Aloha: drive to the box ===',
+    '[ALOHA] Robot aloha home base saved: x=-0.031 y=-2.004 yaw=0.1deg',
+    '[ALOHA] Robot aloha → WP 1/1: x=5.678 y=1.002 yaw=1.7deg',
+    '[ALOHA] Robot aloha WP 1/1 SUCCEEDED (close enough: 0.31 m and 12.0 deg off, move_base stopped there)',
+    '[ALOHA] Robot aloha docking onto its last WP',
+    '[ALOHA] Robot aloha docked in 9 s: 2.7 cm and 0.44 deg off, after 1 correction(s)',
+    '[ALOHA] Robot aloha finished its route in 40 s',
+    '=== Aloha: arms to the inspection pose ===',
+    'Pose 1/5',
+    'Pose 2/5',
+    'Pose 3/5',
+    '[INSPECT] Taking photos with both wrist cameras',
+    '  Photos in 13.2 s: demo/detections/contents_20261130_160000_left.jpg, demo/detections/contents_20261130_160000_right.jpg (taken after the arms stopped: left 0.6 s, right 0.8 s)',
+    '[INSPECT] Box contents: wire 0.81; image demo/detections/contents_20261130_160014.jpg',
+    'Holding: the arms stay at pose 3/5, the inspection pose, until they are sent home',
+    '[DEMO] ALOHA at the box: its arms hold the inspection pose until the verdict',
+    '=== Verdict: the operator marks the box’s contents ===',
+  ]
+  const read = (texts: string[], pending = '') => readMission(linesOf(texts), pending, ctx, 0)
+  const status = (r: ReturnType<typeof read>, id: string) => r.phases.find((p) => p.id === id)?.status
+
+  it('docks once close enough, photographs the box, and holds the arms at the inspection pose while the operator decides', () => {
+    const r = read(INSPECTION, 'Operator verdict (anomaly/clear): ')
+    expect(r.failure).toBeNull()
+    expect(r.warnings).toEqual([])
+    expect(r.awaiting).toBe('verdict')
+    expect(r.arms).toEqual({ pose: 3, of: 5, state: 'holding', holdEndsAt: null })
+    expect(r.contents).toMatchObject({ state: 'ready', objects: [{ label: 'wire', confidence: 0.81 }] })
+    expect(r.routes.aloha).toMatchObject({ kind: 'aloha', state: 'finished' })
+    expect(r.timeline.map((e) => e.text)).toEqual(
+      expect.arrayContaining([
+        'Home base saved: x=-0.031 y=-2.004 yaw=0.1deg',
+        'WP 1/1 reached, close enough: 0.31 m and 12.0 deg off, move_base stopped there',
+        'Docked in 9 s: 2.7 cm and 0.44 deg off',
+        'Arms hold the inspection pose for the verdict',
+      ]),
+    )
+  })
+
+  it('CLEAR: the dogs back to their slots while the ALOHA takes its arms home and drives back to its home base', () => {
+    const r = read([
+      ...INSPECTION,
+      'Operator verdict (anomaly/clear): [DEMO] Operator verdict: CLEAR',
+      '=== Return to formation: every robot back to its slot in the line, the ALOHA to its home base ===',
+      '[FLEET] Sent: 741 (1 WP), 665 (1 WP), 738 (1 WP) are starting',
+      '--- ALOHA: arms home ---',
+      'Pose 4/5',
+      'Pose 5/5',
+      'Done: the arms stay at pose 5/5',
+      '--- ALOHA: to its home base ---',
+      '[ALOHA] Robot aloha → WP 1/1: x=-0.031 y=-2.004 yaw=0.1deg',
+      '[FLEET] Robot 741 WP 1/1 ARRIVED — actual x=2.039 y=0.935',
+      '[ALOHA] Robot aloha WP 1/1 SUCCEEDED (close enough: 0.18 m and 6.0 deg off, move_base stopped there)',
+      '[ALOHA] Robot aloha finished its route in 31 s',
+    ])
+    expect(r.verdict?.value).toBe('clear')
+    expect([status(r, 'verdict'), status(r, 'return')]).toEqual(['done', 'active'])
+    expect(r.arms).toMatchObject({ pose: 5, of: 5, state: 'done' })
+    expect(r.routes.aloha).toMatchObject({ kind: 'return', state: 'finished', reached: 1 })
+    expect(r.routes['741']).toMatchObject({ kind: 'return', last: { wp: 1, outcome: 'succeeded' } })
+    expect(r.timeline.map((e) => e.text)).toContain('To its home base')
+    expect(r.failure).toBeNull()
+  })
+
+  it('ANOMALY: the ALOHA takes its arms home and drives to its cordon position; the dogs hold the cordon', () => {
+    const r = read([
+      ...INSPECTION,
+      'Operator verdict (anomaly/clear): [DEMO] Operator verdict: ANOMALY',
+      '=== Return to the cordon: the ALOHA to its cordon position, the dogs hold the cordon for the intervention ===',
+      'Pose 4/5',
+      'Pose 5/5',
+      'Done: the arms stay at pose 5/5',
+      '[ALOHA] Robot aloha → WP 1/1: x=3.000 y=-1.000 yaw=90.0deg',
+    ])
+    expect(r.verdict?.value).toBe('anomaly')
+    expect(status(r, 'return')).toBe('active')
+    expect(r.routes.aloha).toMatchObject({ kind: 'cordon', state: 'driving', target: 1 })
+    expect(r.timeline.map((e) => e.text)).toContain('To its cordon position')
+  })
+
+  it('without a cordon position the ALOHA stays at the box, its arms home: a warning, not a failure', () => {
+    const r = read([
+      '[DEMO] No aloha_cordon.json in the plan: after an ANOMALY verdict the ALOHA stays at the box (record its cordon position on Routes, or with demo/record_waypoints.sh aloha_cordon)',
+      ...INSPECTION,
+      'Operator verdict (anomaly/clear): [DEMO] Operator verdict: ANOMALY',
+      '=== Return to the cordon: the ALOHA to its cordon position, the dogs hold the cordon for the intervention ===',
+      'Done: the arms stay at pose 5/5',
+      '[ALOHA] Robot aloha stays at the box: no aloha_cordon.json in the plan, its cordon position (record it on Routes, or with demo/record_waypoints.sh aloha_cordon)',
+      '[DEMO] The dogs hold the cordon for the intervention',
+    ])
+    expect(r.failure).toBeNull()
+    expect(r.warnings.map((w) => w.id).sort()).toEqual(['aloha-cordon', 'aloha-stays'])
   })
 })
 

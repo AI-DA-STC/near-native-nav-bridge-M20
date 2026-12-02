@@ -35,9 +35,11 @@ export interface EStopTarget {
   ip: string | null
 }
 
-/** The command run_demo.sh is started with: from the start, or from a phase to continue the mission */
-export function missionCommand(script: string, waypoints: string, r3: string | null, from: ContinueFrom | null = null): string {
-  const env = [`WAYPOINTS=${waypoints}`, ...(r3 ? [`R3=${r3}`] : []), 'DETECT=fixed', ...(from ? [`FROM=${from}`] : [])].join(' ')
+/** The command run_demo.sh is started with: from the start, or from a phase to continue the mission (from the return,
+ * with the verdict given before: CLEAR sends every robot back, ANOMALY the ALOHA to its cordon position) */
+export function missionCommand(script: string, waypoints: string, r3: string | null, from: ContinueFrom | null = null, verdict: 'anomaly' | 'clear' | null = null): string {
+  const again = from === 'return' && verdict ? [`VERDICT=${verdict}`] : []
+  const env = [`WAYPOINTS=${waypoints}`, ...(r3 ? [`R3=${r3}`] : []), 'DETECT=fixed', ...(from ? [`FROM=${from}`] : []), ...again].join(' ')
   // No echo while it runs: what the operator answers does not come back as output
   return `stty -echo; ${env} ${script}; echo "${EXIT_MARK} $?"; stty echo`
 }
@@ -74,7 +76,7 @@ export class MissionRun {
   }
 
   /** From the start, or from `phase` once the mission ended: the ended run's output stays, and its clock goes on */
-  async start(waypoints: string, r3: string | null, phase: ContinueFrom | null = null): Promise<void> {
+  async start(waypoints: string, r3: string | null, phase: ContinueFrom | null = null, verdict: 'anomaly' | 'clear' | null = null): Promise<void> {
     if (this.live) throw new Error('The mission is running')
     if (phase && this.status !== 'ended') throw new Error('Nothing to continue: no mission has ended')
     const shell = this.deps.terminal()
@@ -99,7 +101,7 @@ export class MissionRun {
       this.finish(error instanceof Error ? error.message : String(error))
       throw error
     }
-    const text = missionCommand(this.deps.script, waypoints, r3, phase)
+    const text = missionCommand(this.deps.script, waypoints, r3, phase, verdict)
     shell.setActivity(this.deps.script)
     const from = shell.mark()
     shell.write(`${text}\r`)

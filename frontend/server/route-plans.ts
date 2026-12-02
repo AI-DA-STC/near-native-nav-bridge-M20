@@ -17,12 +17,21 @@ import { basename, join } from 'node:path'
 import type { PlanPhaseFacts, PlanRecording, PlanRoutes, PlanSummary, RoutePhase, WaypointFact } from '../src/shared/api/setup-protocol.ts'
 
 /* The mission plans: demo/waypoints/<YYYY-MM-DD_HH-MM-SS>/, one folder per recording session, each with the six files
- * demo/run_demo.sh needs (patrol, formation, sweep, cordon, aloha, manipulator .json) and session.json (the plan it
- * started from, what was recorded over it). demo/waypoints/current points at the plan in use: the scripts default to
- * it. A plan is checked against the robots added in Setup: run_demo.sh waits for every robot a phase names. */
+ * demo/run_demo.sh needs (patrol, formation, sweep, cordon, aloha, manipulator .json), aloha_cordon.json when the
+ * ALOHA's cordon position is recorded, and session.json (the plan it started from, what was recorded over it).
+ * demo/waypoints/current points at the plan in use: the scripts default to it. A plan is checked against the robots
+ * added in Setup: run_demo.sh waits for every robot a phase names. */
 
-/** run_demo.sh's order; aloha is the ALOHA's route to the box (aloha.json), which aloha/run_aloha.sh drives */
-export const PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon', 'aloha']
+/** run_demo.sh's order; aloha is the ALOHA's route to the box (aloha.json), which aloha/run_aloha.sh drives, and
+ * aloha_cordon its cordon position (aloha_cordon.json), where it drives after an ANOMALY verdict */
+export const PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon', 'aloha', 'aloha_cordon']
+
+/** The ALOHA's phases, on its own map, recorded from its /amcl_pose as record_waypoints.sh's robot aloha */
+export const ALOHA_PHASES: readonly RoutePhase[] = ['aloha', 'aloha_cordon']
+
+/** Phases a plan can do without: only an ANOMALY verdict needs the ALOHA's cordon position (without it, the ALOHA stays
+ * at the box) */
+export const OPTIONAL_PHASES: readonly RoutePhase[] = ['aloha_cordon']
 
 /** The phases fleet_management.py runs with the dogs */
 export const DOG_PHASES: readonly RoutePhase[] = ['patrol', 'formation', 'sweep', 'cordon']
@@ -35,6 +44,7 @@ export const PHASE_RULES: Readonly<Record<RoutePhase, { min: number; max: number
   sweep: { min: 1, max: Infinity },
   cordon: { min: 1, max: 1 },
   aloha: { min: 1, max: Infinity },
+  aloha_cordon: { min: 1, max: 1 },
 }
 
 export const PHASE_TITLE: Readonly<Record<RoutePhase, string>> = {
@@ -43,6 +53,7 @@ export const PHASE_TITLE: Readonly<Record<RoutePhase, string>> = {
   sweep: 'Sweep',
   cordon: 'Cordon',
   aloha: 'ALOHA to the box',
+  aloha_cordon: 'ALOHA to its cordon position',
 }
 
 /** Everything a plan folder holds for run_demo.sh, copied into a new session */
@@ -55,15 +66,17 @@ export interface Lobby {
 }
 
 /** Who takes part in each phase, from the robots added (in the lobby's order): every M20 in the dogs' phases (in the
- * cordon R3's waypoint is where it watches the box), the ALOHA in its route */
+ * cordon R3's waypoint is where it watches the box), the ALOHA in its own two */
 export function participantsOf(robots: ReadonlyArray<{ id: string; kind: 'm20' | 'aloha' }>): Record<RoutePhase, string[]> {
   const dogs = robots.filter((r) => r.kind === 'm20').map((r) => r.id)
+  const alohas = robots.filter((r) => r.kind === 'aloha').map((r) => r.id)
   return {
     patrol: dogs,
     formation: dogs,
     sweep: dogs,
     cordon: dogs,
-    aloha: robots.filter((r) => r.kind === 'aloha').map((r) => r.id),
+    aloha: alohas,
+    aloha_cordon: alohas,
   }
 }
 
@@ -154,7 +167,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** How a phase's routes measure up for the mission with the robots added: each one taking part has the waypoints it
  * needs, and the file names no robot that was not added (run_demo.sh would wait for it) */
 export function phaseFacts(phase: RoutePhase, routes: ReadonlyArray<[string, WaypointFact[]]> | null, lobby: Lobby, missing: boolean): PlanPhaseFacts {
-  if (!routes) return { robots: {}, order: [], problem: missing ? 'not recorded' : `${phase}.json cannot be read` }
+  if (!routes) return { robots: {}, order: [], problem: missing ? (OPTIONAL_PHASES.includes(phase) ? null : 'not recorded') : `${phase}.json cannot be read` }
   const robots = Object.fromEntries(routes.map(([robot, route]) => [robot, route.length]))
   const rule = PHASE_RULES[phase]
   const problems: string[] = []

@@ -6,9 +6,13 @@
 # looks for nothing. Every robot sweeps its whole route either way. The Aloha's photos of the box's contents go to the
 # Roboflow workflow (aloha/inspect_box.py), which needs ROBOFLOW_API_KEY. Ctrl+C ends the demo: no more waypoints are
 # sent, each robot still drives to the one it has, and the Aloha's arms stop where they are.
+# The Aloha docks by the box, photographs its contents and holds its arms over it for the operator's verdict: CLEAR
+# sends the dogs back to their slots in the line; ANOMALY has the dogs hold the cordon for the people who step in.
+# Either way the Aloha takes its arms home and stays at the box.
 # FROM=<phase> starts at that phase and skips the ones before it (the Command center's Continue mission): patrol (the
-# default), formation (then the plan and its approval), sweep, cordon, inspect (the Aloha), verdict or return. The phase
-# starts over: a dog sweeps its route from its first waypoint again.
+# default), formation (then the plan and its approval), sweep, cordon, inspect (the Aloha), verdict or return (with
+# VERDICT=clear, the default, or VERDICT=anomaly: the verdict given before). The phase starts over: a dog sweeps its route
+# from its first waypoint again.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -26,13 +30,22 @@ if [[ -z ${ORDER[$FROM]:-} ]]; then
     echo "FROM=$FROM: use patrol, formation, sweep, cordon, inspect, verdict or return" >&2
     exit 1
 fi
+VERDICT=${VERDICT:-clear}
+if [[ $VERDICT != clear && $VERDICT != anomaly ]]; then
+    echo "VERDICT=$VERDICT: use VERDICT=clear (the default) or VERDICT=anomaly" >&2
+    exit 1
+fi
+
+# How close (m) a dog must get to a waypoint of each phase for it to count as reached
+declare -A RADIUS=([patrol]=0.3 [formation]=0.3 [sweep]=0.3 [cordon]=0.3)
 
 runs() {  # whether this run goes through phase $1: FROM is that phase or an earlier one
     (( ORDER[$1] >= ORDER[$FROM] ))
 }
 
 fleet() {
-    python3 "$HERE/../scripts/fleet_management.py" "$1" --load "$WAYPOINTS/$2.json" --ros-args -p show_box:=${3:-false} &
+    python3 "$HERE/../scripts/fleet_management.py" "$1" --load "$WAYPOINTS/$2.json" --ros-args -p show_box:=${3:-false} \
+        -p arrive_radius:=${RADIUS[$2]} &
     pid=$!
 }
 
@@ -86,7 +99,7 @@ Plan SR2-01: search zones 1–3 (about 5 min)
 R1: Search zone 1 for suss item → secure suss item → return to slot 1 → patrol
 R2: Search zone 2 for suss item → secure suss item → return to slot 2 → patrol
 R3: Search zone 3 for suss item → secure suss item → return to slot 3 → patrol
-ALOHA: Standby → drive to box → open lid → scan contents → dock
+ALOHA: Standby → drive to box → scan contents → hold for the verdict → arms home, stays at the box
 
 EOF
         answer=
@@ -126,14 +139,14 @@ if runs cordon; then
 fi
 
 if runs inspect; then
-    echo -e "\n=== Aloha: drive to the box, dock and open the lid ===\n"
+    echo -e "\n=== Aloha: drive to the box, dock and photograph its contents ===\n"
     # On the Aloha's ROS_DOMAIN_ID (aloha/bridge.sh), only for this command: the fleet stays on its own. In the
     # foreground, so that Ctrl+C also stops the arms
-    ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh"
-    echo "[DEMO] ALOHA done at the box"
+    ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh" inspect
+    echo "[DEMO] ALOHA at the box: its arms hold the inspection pose until the verdict"
 fi
 
-verdict=clear  # FROM=return: the verdict was CLEAR, or the dogs would not be going back
+verdict=$VERDICT  # FROM=return: the verdict given before
 if runs verdict; then
     echo -e "\n=== Verdict: the operator marks the box's contents ===\n"
     verdict=
@@ -143,9 +156,16 @@ if runs verdict; then
     done
     echo "[DEMO] Operator verdict: ${verdict^^}"
 fi
+aloha=0  # the Aloha's exit code: a failure there does not stop the dogs going back
 if [[ $verdict == clear ]]; then
-    echo -e "\n=== Return to formation: every robot back to its slot in the line ===\n"
+    echo -e "\n=== Return to formation: the dogs back to their slots in the line, the ALOHA's arms home ===\n"
     fleet single-waypoint formation true
+    ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh" return || aloha=$?
     wait "$pid"
-    echo "[DEMO] Every robot back in formation"
+    echo "[DEMO] The dogs are back in formation, the ALOHA stays at the box"
+else
+    echo -e "\n=== Hold the cordon: the ALOHA's arms home, the dogs hold the cordon for the intervention ===\n"
+    ROS_DOMAIN_ID=1 WAYPOINTS=$WAYPOINTS "$HERE/../aloha/run_aloha.sh" cordon || aloha=$?
+    echo "[DEMO] The dogs hold the cordon for the intervention"
 fi
+exit "$aloha"

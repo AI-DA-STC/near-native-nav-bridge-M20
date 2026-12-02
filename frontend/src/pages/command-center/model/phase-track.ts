@@ -17,6 +17,13 @@ export const PHASES: ReadonlyArray<{ id: PhaseId; n: number; name: string; decis
   { id: 'return', n: 8, name: 'Return to formation', decision: false },
 ]
 
+/** The phase after the verdict, by the verdict: CLEAR sends every robot back, ANOMALY the ALOHA to its cordon position
+ * while the dogs hold the cordon */
+export function phaseName(id: PhaseId, snap: Pick<MissionSnapshot, 'verdict'>): string {
+  const def = PHASES.find((p) => p.id === id)!
+  return id === 'return' && snap.verdict?.value === 'anomaly' ? 'Hold the cordon' : def.name
+}
+
 const DOGS = ['r1', 'r2', 'r3'] as const
 
 export type PhaseNote = string | { verdict: 'anomaly' | 'clear' }
@@ -88,10 +95,20 @@ function progressOf(id: PhaseId, snap: MissionSnapshot): number | null {
       const { route, docking, arms } = robots.aloha
       const drive = route?.kind === 'aloha' ? (docking.state === 'idle' ? routeProgress(route) * 0.9 : 1) : 0
       const docked = docking.state === 'docked' ? 1 : docking.attempt / (docking.of + 1)
-      return (drive + docked + arms.pose / arms.of) / 3
+      // The arms go as far as the inspection pose, and hold it there for the verdict
+      const posed = arms.state === 'holding' ? (snap.contents.state === 'capturing' ? 0.9 : 1) : arms.pose / arms.of
+      return (drive + docked + posed) / 3
     }
     case 'verdict':
       return null
+    case 'return': {
+      // The ALOHA: its arms home, then its drive; the dogs back to their slots on CLEAR (they hold the cordon on ANOMALY)
+      const { route, arms, inMission } = robots.aloha
+      const after = route?.kind === 'return' || route?.kind === 'cordon'
+      const aloha = after ? 0.5 + routeProgress(route) / 2 : arms.state === 'done' ? 0.5 : arms.pose ? 0.25 : 0
+      const parts = [...(snap.verdict?.value === 'anomaly' ? [] : dogs.map((r) => routeProgress(r))), ...(inMission ? [aloha] : [])]
+      return mean(parts)
+    }
     default:
       return mean(dogs.map((r) => routeProgress(r)))
   }
@@ -117,8 +134,11 @@ function subOf(id: PhaseId, snap: MissionSnapshot): TrackPhase['sub'] {
       if (plan?.status === 'generating') return plan.n > 1 ? `Generating plan #${plan.n}…` : 'Generating plan…'
       return perDog(inSlot)
     case 'approval':
-    case 'return':
       return perDog(inSlot)
+    case 'return': {
+      const aloha = snap.robots.aloha.inMission ? [{ robot: 'aloha' as const, text: robotStateOf('aloha', snap).word.toLowerCase() }] : []
+      return [...(snap.verdict?.value === 'anomaly' ? perDog(() => 'holding') : perDog(inSlot)), ...aloha]
+    }
     case 'sweep':
       return perDog((k) => {
         const route = robots[k].route
@@ -155,6 +175,7 @@ export function phaseTrackOf(snap: MissionSnapshot): PhaseTrackView {
     const sweepStart = def.id === 'sweep' ? facts?.startedAt : null
     return {
       ...def,
+      name: phaseName(def.id, snap),
       status,
       time: facts ? timeOf(facts, snap) : null,
       note: facts ? noteOf(facts, snap) : null,
